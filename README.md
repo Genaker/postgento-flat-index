@@ -30,7 +30,7 @@ nothing of its own there and changes no core file: switch it off, and lists read
 | Admin, part of the name | 46 ms | 2.4 ms |
 | Admin, price + color + status, sorted by name | 211 ms | 3.1 ms |
 | Admin, URL key is exactly ... | 23 ms | 1.9 ms |
-| Storefront collection, sorted by name | 546 ms | 226 ms |
+| Storefront collection, sorted by name | 540 to 580 ms | 220 to 350 ms |
 | Storefront collection, price range, sorted by price | 141 ms | 78 ms |
 
 ### What it costs
@@ -44,6 +44,8 @@ nothing of its own there and changes no core file: switch it off, and lists read
 - Counting the products of a filter "is not" or "is empty" takes longer than from the attribute tables: 93 ms instead of
   41 ms, and 65 ms instead of 49 ms.
 - Sorting by an attribute other than the name and the price reads the attribute tables, as without the module.
+- A storefront collection of the whole catalog sorted by the price index takes 270 to 680 ms, and 390 to 500 ms from the
+  attribute tables: nearly all products are read either way, and the time depends on how many processes PostgreSQL uses.
 - Category pages and search get their products from the search engine, and few of their queries change.
 
 ## Installation

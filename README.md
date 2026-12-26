@@ -45,7 +45,18 @@ nothing of its own there and changes no core file: switch it off, and lists read
   | 500 products | 13 ms | 17 + 51 ms | 60 ms |
   | 5,000 products | 98 ms | 146 + 517 ms | 428 ms |
 
-  An import of 3,000 products takes as long as without the module, 8 to 9 seconds. Other indexers keep their changelogs.
+  Magento's own import spends most of its time in PHP, and the documents add little to it. It saves 100 products at a
+  time, and a trigger runs once for a statement, not once for a value. The median of three imports of 1,500 products:
+
+  | Import | No index | Changelog, then the index by cron | This module |
+  |---|---|---|---|
+  | New products | 6.3 s | 6.0 + 0.2 s | 6.5 s |
+  | All fields changed | 13.0 s | 13.2 + 0.2 s | 13.2 s |
+  | Only the price changed | 10.3 s | 10.2 + 0.2 s | 10.3 s |
+  | Nothing changed | 12.8 s | 12.7 + 0.2 s | 12.9 s |
+
+  A program that writes to the attribute tables itself, without Magento, spends its time in the database, and there the
+  first table is what to expect. Other indexers keep their changelogs.
 
 ### Where it does not help
 

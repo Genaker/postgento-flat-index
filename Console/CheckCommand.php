@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Genaker\PgFlatIndex\Console;
 
+use Genaker\PgFlatIndex\Model\Attributes;
 use Genaker\PgFlatIndex\Model\Storage;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
@@ -10,7 +11,7 @@ use Symfony\Component\Console\Output\OutputInterface;
 
 class CheckCommand extends Command
 {
-    public function __construct(private readonly Storage $storage)
+    public function __construct(private readonly Storage $storage, private readonly Attributes $attributes)
     {
         parent::__construct('postgento:flat-index:check');
     }
@@ -26,6 +27,8 @@ class CheckCommand extends Command
             $output->writeln('The flat index is switched off: lists of products read the attribute tables.');
             return Command::SUCCESS;
         }
+        $codes = $this->attributes->codes();
+        $output->writeln(count($codes) . ' attributes are in the documents: ' . implode(', ', $codes));
         $different = $this->storage->countDifferent();
         $output->writeln(
             $different === 0

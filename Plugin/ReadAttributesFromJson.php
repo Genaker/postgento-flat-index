@@ -19,8 +19,8 @@ class ReadAttributesFromJson
 
     public function beforeRender(SelectRenderer $renderer, Select $select, $sql = ''): array
     {
-        if ($this->rewriter->isCandidate($select->getPart(Select::FROM)) && $this->state->isAvailable()) {
-            $select = $this->rewriter->rewrite($select);
+        if ($this->rewriter->isCandidate($select->getPart(Select::FROM)) && $attributes = $this->state->attributes()) {
+            $select = $this->rewriter->rewrite($select, $attributes);
         }
         return [$select, $sql];
     }

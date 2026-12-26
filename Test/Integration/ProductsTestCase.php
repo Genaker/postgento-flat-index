@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Genaker\PgFlatIndex\Test\Integration;
 
+use Genaker\PgFlatIndex\Model\Attributes;
 use Genaker\PgFlatIndex\Model\State;
 use Genaker\PgFlatIndex\Model\Storage;
 use Genaker\PgFlatIndex\Plugin\ReadAttributesFromJson;
@@ -61,6 +62,8 @@ abstract class ProductsTestCase extends TestCase
     protected function readFromJson(bool $json = true): void
     {
         (new \ReflectionProperty(State::class, 'available'))->setValue($this->state(), $json);
+        (new \ReflectionProperty(State::class, 'attributes'))
+            ->setValue($this->state(), $json ? array_flip($this->get(Attributes::class)->codes()) : []);
         (new \ReflectionProperty(State::class, 'until'))->setValue($this->state(), INF);
     }
 

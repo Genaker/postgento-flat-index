@@ -68,6 +68,12 @@ class StorageTest extends ProductsTestCase
         ]);
         $this->get(EavConfig::class)->clear();
         Bootstrap::getObjectManager()->create(Action::class)->updateAttributes($this->ids, ['json_test' => 'hello'], 0);
+        // Nobody asked for it in a list yet
+        $this->assertArrayNotHasKey('json_test', $this->document($this->ids[1]));
+        $setup->updateAttribute('catalog_product', 'json_test', 'used_in_product_listing', 1);
+        $this->assertTrue($this->storage->install(), 'A setup:upgrade or a reindex sees another choice');
+        $this->storage->rebuild($this->ids);
+        $this->readFromJson();
         $this->assertSame('hello', $this->document($this->ids[1])['json_test']);
         $found = $this->products()->addAttributeToFilter('json_test', 'hello');
         $this->assertSame(3, $found->getSize());
@@ -187,7 +193,7 @@ class StorageTest extends ProductsTestCase
     {
         $left = "SELECT (SELECT COUNT(*) FROM pg_trigger WHERE tgname LIKE 'pgflatindex%')"
             . " + (SELECT COUNT(*) FROM pg_proc WHERE proname LIKE 'catalog\\_product\\_json%')"
-            . " + (SELECT COUNT(*) FROM pg_tables WHERE tablename = 'catalog_product_json')";
+            . " + (SELECT COUNT(*) FROM pg_tables WHERE tablename LIKE 'catalog\\_product\\_json%')";
         $this->assertGreaterThan(0, (int)$this->connection->fetchOne($left));
         $this->storage->uninstall();
         $this->assertSame(0, (int)$this->connection->fetchOne($left));

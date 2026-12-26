@@ -22,7 +22,10 @@ class Indexer implements IndexerAction, ViewAction
             return;
         }
         if ($this->state->isEnabled()) {
-            $this->storage->install();
+            if ($this->storage->install()) {
+                // A process that has just asked may still read attributes that are taken out of the documents now
+                sleep(State::SECONDS);
+            }
             $this->storage->rebuild();
         } else {
             $this->storage->removeTriggers();

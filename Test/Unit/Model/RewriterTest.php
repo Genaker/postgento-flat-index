@@ -19,6 +19,8 @@ class RewriterTest extends TestCase
         93 => ['color', 'int'], 97 => ['status', 'int'], 121 => ['url_key', 'varchar'],
     ];
 
+    private const CHOSEN = ['name' => 0, 'price' => 1, 'special_price' => 2, 'color' => 3, 'status' => 4, 'url_key' => 5];
+
     private Rewriter $rewriter;
     /** @var array<string, array> */
     private array $parts;
@@ -45,7 +47,7 @@ class RewriterTest extends TestCase
     {
         [$code, $type] = self::ATTRIBUTES[$attribute];
         $select = $this->select([$this->join($code, $type, $attribute)], [Select::WHERE => [$condition]]);
-        $this->rewriter->rewrite($select);
+        $this->rewriter->rewrite($select, self::CHOSEN);
         $this->assertSame($expected, $this->parts[Select::WHERE][0]);
     }
 
@@ -81,7 +83,7 @@ class RewriterTest extends TestCase
             $this->join('status', 'int', 97),
             $this->join('name_1', 'varchar', 73, 1, Select::LEFT_JOIN),
         ], []);
-        $this->rewriter->rewrite($select);
+        $this->rewriter->rewrite($select, self::CHOSEN);
         $joins = $this->parts[Select::FROM];
         $this->assertSame(['e', 'e_json_0', 'e_json_1'], array_keys($joins));
         $this->assertSame(Select::INNER_JOIN, $joins['e_json_0']['joinType']);
@@ -92,7 +94,7 @@ class RewriterTest extends TestCase
     public function testLeftAlone(array $joins, array $parts): void
     {
         $select = $this->select($joins, $parts);
-        $this->assertSame($select, $this->rewriter->rewrite($select));
+        $this->assertSame($select, $this->rewriter->rewrite($select, self::CHOSEN));
     }
 
     public static function leftAlone(): array
@@ -116,6 +118,16 @@ class RewriterTest extends TestCase
             ],
             'another type' => [[$join('color', 'varchar', 93)], []],
         ];
+    }
+
+    /**
+     * A price and a description: only the price is in the documents, so the other keeps its table
+     */
+    public function testAttributeThatIsNotInTheDocuments(): void
+    {
+        $select = $this->select([$this->join('price', 'decimal', 77), $this->join('url_key', 'varchar', 121)], []);
+        $this->rewriter->rewrite($select, ['price' => 0]);
+        $this->assertSame(['e', 'e_json_0', 'at_url_key'], array_keys($this->parts[Select::FROM]));
     }
 
     private static function join(string $alias, string $type, int $id, int $store = 0, string $kind = Select::INNER_JOIN): array

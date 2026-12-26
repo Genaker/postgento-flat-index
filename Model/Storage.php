@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Genaker\PgFlatIndex\Model;
 
+use Magento\Catalog\Model\Product;
 use Magento\Framework\App\ResourceConnection;
 use Magento\Framework\DB\Adapter\AdapterInterface;
 use Morozov\PgCompat\DB\Adapter\Pdo\Postgres;
@@ -10,9 +11,10 @@ use Morozov\PgCompat\DB\Adapter\Pdo\Postgres;
 /**
  * The table with one JSON document for a product and a store view, and the triggers that keep it current.
  *
- * The attribute tables of Magento stay the storage. A document has exactly what they have for that store view: the
- * document of store 0 has the default values, and a store view has a document only when it has values of its own. A
- * value that is saved as NULL is null in the document, and an attribute without a row is not in it.
+ * The attribute tables of Magento stay the storage. A document has what they have for that store view, of the attributes
+ * that are chosen (see Attributes): the document of store 0 has the default values, and a store view has a document only
+ * when it has values of its own. A value that is saved as NULL is null in the document, and an attribute without a row is
+ * not in it.
  *
  * A trigger runs once for a statement, not once for a row: Magento saves many values with one statement, and the
  * document of a product is then written once. It is a part of the transaction that saves the value, so a document is
@@ -39,7 +41,7 @@ class Storage
 
     private const BATCH = 5000;
 
-    public function __construct(private readonly ResourceConnection $resource)
+    public function __construct(private readonly ResourceConnection $resource, private readonly Attributes $attributes)
     {
     }
 
@@ -56,7 +58,7 @@ class Storage
     /**
      * Makes what is missing: the table, its indexes and the triggers. Safe to repeat.
      *
-     * @return bool Whether the triggers were missing, so that the documents may be old
+     * @return bool Whether the triggers were missing or other attributes are chosen, so that the documents may be old
      */
     public function install(): bool
     {
@@ -93,8 +95,11 @@ class Storage
                 "CREATE INDEX IF NOT EXISTS \"{$table}_name_parts\" ON \"$table\" USING gin (\"name\" gin_trgm_ops)"
             );
         }
+        // Making a trigger waits for everybody who is writing to its table. So when all are made, nobody is left who
+        // began to write with the old choice of attributes
+        $isOtherChoice = $this->attributes->choose();
         $this->installTriggers($table, $product);
-        return !$wasFollowing;
+        return !$wasFollowing || $isOtherChoice;
     }
 
     /**
@@ -118,7 +123,8 @@ class Storage
     {
         return (bool)$this->connection()->fetchOne(
             'SELECT 1 FROM "' . $this->resource->getTableName('indexer_state') . "\" WHERE indexer_id = '$indexer'"
-            . " AND status = 'valid' AND EXISTS (" . $this->triggerSql() . ')'
+            . " AND status = 'valid' AND to_regclass('\"{$this->attributes->table()}\"') IS NOT NULL"
+            . ' AND EXISTS (' . $this->triggerSql() . ')'
         );
     }
 
@@ -152,15 +158,17 @@ class Storage
     private function installTriggers(string $table, string $product): void
     {
         $attribute = $this->resource->getTableName('eav_attribute');
+        $chosen = $this->attributes->table();
         // Rows are locked in the order of their ids, so that two processes that save the same products wait for each
         // other instead of a deadlock
         $write = <<<SQL
             INSERT INTO "$table" (entity_id, store_id)
-            SELECT DISTINCT n.entity_id, n.store_id FROM n WHERE n.store_id <> 0 ORDER BY 1, 2
+            SELECT DISTINCT n.entity_id, n.store_id FROM n JOIN "$chosen" a ON a.attribute_id = n.attribute_id
+            WHERE n.store_id <> 0 ORDER BY 1, 2
             ON CONFLICT DO NOTHING;
             WITH c AS MATERIALIZED (
                 SELECT n.entity_id, n.store_id, jsonb_object_agg(a.attribute_code, n.value::text) AS doc
-                FROM n JOIN "$attribute" a ON a.attribute_id = n.attribute_id GROUP BY 1, 2
+                FROM n JOIN "$chosen" a ON a.attribute_id = n.attribute_id GROUP BY 1, 2
             ), l AS MATERIALIZED (
                 SELECT d.entity_id, d.store_id FROM "$table" d JOIN c USING (entity_id, store_id)
                 WHERE NOT d.doc @> c.doc ORDER BY 1, 2 FOR UPDATE OF d
@@ -171,10 +179,11 @@ class Storage
             SQL;
         $delete = <<<SQL
             WITH c AS MATERIALIZED (
-                SELECT o.entity_id, o.store_id, array_agg(a.attribute_code::text) AS codes
-                FROM o JOIN "$attribute" a ON a.attribute_id = o.attribute_id GROUP BY 1, 2
+                SELECT o.entity_id, o.store_id, array_agg(a.attribute_code) AS codes
+                FROM o JOIN "$chosen" a ON a.attribute_id = o.attribute_id GROUP BY 1, 2
             ), l AS MATERIALIZED (
-                SELECT d.entity_id, d.store_id FROM "$table" d JOIN c USING (entity_id, store_id) ORDER BY 1, 2 FOR UPDATE OF d
+                SELECT d.entity_id, d.store_id FROM "$table" d JOIN c USING (entity_id, store_id)
+                WHERE jsonb_exists_any(d.doc, c.codes) ORDER BY 1, 2 FOR UPDATE OF d
             )
             UPDATE "$table" d SET doc = d.doc - c.codes FROM c JOIN l USING (entity_id, store_id)
             WHERE d.entity_id = c.entity_id AND d.store_id = c.store_id;
@@ -188,10 +197,13 @@ class Storage
             $table . '_product',
             "INSERT INTO \"$table\" (entity_id, store_id) SELECT entity_id, 0 FROM n ORDER BY 1 ON CONFLICT DO NOTHING; RETURN NULL;"
         );
-        // The values of a deleted attribute are deleted after the attribute itself, when its code is no longer known
+        // The values of a deleted attribute are deleted after the attribute itself, when its code is no longer known.
+        // Customers and categories have attributes with the same codes
+        $type = $this->resource->getTableName('eav_entity_type');
         $this->createFunction(
             $table . '_attribute',
-            "UPDATE \"$table\" d SET doc = d.doc - o.codes FROM (SELECT array_agg(attribute_code::text) AS codes FROM o) o"
+            "UPDATE \"$table\" d SET doc = d.doc - o.codes FROM (SELECT array_agg(attribute_code::text) AS codes FROM o"
+            . " JOIN \"$type\" t USING (entity_type_id) WHERE t.entity_type_code = '" . Product::ENTITY . "') o"
             . ' WHERE jsonb_exists_any(d.doc, o.codes); RETURN NULL;'
         );
         foreach (array_keys(self::TYPES) as $type) {
@@ -210,7 +222,7 @@ class Storage
     public function uninstall(): void
     {
         $this->removeTriggers();
-        $this->run("DROP TABLE IF EXISTS \"{$this->table()}\"");
+        $this->run("DROP TABLE IF EXISTS \"{$this->table()}\", \"{$this->attributes->table()}\"");
     }
 
     private function createFunction(string $name, string $body): void
@@ -299,13 +311,13 @@ class Storage
         $product = $this->resource->getTableName('catalog_product_entity');
         $values = [];
         foreach (array_keys(self::TYPES) as $type) {
-            $values[] = "SELECT entity_id, store_id, attribute_id, value::text AS value FROM \"{$product}_$type\" WHERE entity_id IN ($list)";
+            $values[] = "SELECT v.entity_id, v.store_id, a.attribute_code, v.value::text FROM \"{$product}_$type\" v"
+                . " JOIN \"{$this->attributes->table()}\" a ON a.attribute_id = v.attribute_id WHERE v.entity_id IN ($list)";
         }
-        return "SELECT p.entity_id, p.store_id, COALESCE(jsonb_object_agg(a.attribute_code, v.value) FILTER (WHERE a.attribute_id IS NOT NULL), '{}') AS doc"
-            . ' FROM (SELECT entity_id, store_id, attribute_id, value FROM (' . implode(' UNION ALL ', $values) . ') x'
-            . "  UNION ALL SELECT entity_id, 0, NULL, NULL FROM \"$product\" WHERE entity_id IN ($list)) p(entity_id, store_id, attribute_id, value)"
-            . ' CROSS JOIN LATERAL (SELECT p.value) v(value)'
-            . " LEFT JOIN \"{$this->resource->getTableName('eav_attribute')}\" a ON a.attribute_id = p.attribute_id GROUP BY 1, 2";
+        // Every product has a document of store 0, also one without values
+        $values[] = "SELECT entity_id, 0, NULL, NULL FROM \"$product\" WHERE entity_id IN ($list)";
+        return "SELECT entity_id, store_id, COALESCE(jsonb_object_agg(code, value) FILTER (WHERE code IS NOT NULL), '{}') AS doc"
+            . ' FROM (' . implode(' UNION ALL ', $values) . ') v(entity_id, store_id, code, value) GROUP BY 1, 2';
     }
 
     /**

@@ -54,9 +54,10 @@ class Rewriter
     }
 
     /**
+     * @param array<string, int> $attributes Attributes that are in the documents, their codes as keys
      * @return Select The same select when there is nothing to replace
      */
-    public function rewrite(Select $select): Select
+    public function rewrite(Select $select, array $attributes): Select
     {
         $from = $select->getPart(Select::FROM);
         $products = array_filter($from, fn (array $join) => $join['joinType'] === Select::FROM
@@ -69,7 +70,7 @@ class Rewriter
         $sorted = $this->sorted($select);
         foreach ($from as $alias => $join) {
             $found = $this->attribute((string)$alias, $join, $product);
-            if ($found === null || $this->needsTable((string)$alias, $select)) {
+            if ($found === null || !isset($attributes[$found[0]]) || $this->needsTable((string)$alias, $select)) {
                 $joins[$alias] = $join;
                 continue;
             }

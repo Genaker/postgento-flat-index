@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Genaker\PgFlatIndex\Test\Integration;
 
+use Genaker\PgFlatIndex\Model\Attributes;
 use Genaker\PgFlatIndex\Model\State;
 use Magento\Catalog\Model\ResourceModel\Product\Collection;
 use Magento\Eav\Model\Config as EavConfig;
@@ -187,6 +188,10 @@ class SameResultTest extends ProductsTestCase
         }
         foreach ($lists as $name => $prepare) {
             $this->assertSame($result[0][$name], $result[1][$name], ($code ? "$code " : '') . "$name, store view $store");
+        }
+        if ($code !== null && !in_array($code, $this->get(Attributes::class)->codes(), true)) {
+            $this->assertSame(0, $used, "$code is not in the documents, so its table has to be read");
+            return;
         }
         $this->assertGreaterThan(count($lists) / 2, $used, 'Most of the lists have to be read from the documents');
     }

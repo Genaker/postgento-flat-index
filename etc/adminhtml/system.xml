@@ -5,7 +5,7 @@
             <group id="frontend">
                 <field id="product_json" translate="label comment" type="select" sortOrder="101" showInDefault="1">
                     <label>Use Flat JSON Index for Products</label>
-                    <comment>Product lists read one JSON document per product instead of the attribute tables. The result is the same. After switching it on, the lists wait for a reindex of "Product Flat JSON".</comment>
+                    <comment>Product lists read one JSON document per product instead of the attribute tables. The result is the same. The documents have the attributes used in product listing, for sorting, in layered navigation, in promo rules or as a filter of the product grid (Stores > Attributes > Product). After switching it on, the lists wait for a reindex of "Product Flat JSON".</comment>
                     <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
                     <backend_model>Genaker\PgFlatIndex\Model\Config\Enabled</backend_model>
                 </field>

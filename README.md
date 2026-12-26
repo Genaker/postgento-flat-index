@@ -124,8 +124,10 @@ stay in the database.
 vendor/bin/phpunit -c dev/tests/unit/phpunit.xml.dist vendor/genaker/postgento-flat-index/Test/Unit
 ```
 
-The integration tests compare lists read from both places, and the documents with the attribute tables after Magento
-saves, changes in bulk and deletes products. They run on GitHub after every change.
+The integration tests read the same list with the index and without it, and expect the same products in the same order: for
+every type of attribute, every condition and sort order, in the admin and in a store, before and after products change and
+after a reindex. They also compare the documents with the attribute tables after Magento saves, changes in bulk and deletes
+products, and switch the index off and on. They run on GitHub after every change.
 
 ## License
 

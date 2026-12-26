@@ -141,6 +141,34 @@ class StorageTest extends ProductsTestCase
     }
 
     /**
+     * Magento and other modules drop a trigger by its name alone. The documents then miss the values of that table
+     */
+    public function testReadsTheAttributeTablesWhenOneTriggerIsGone(): void
+    {
+        $names = $this->connection->fetchCol("SELECT tgname FROM pg_trigger WHERE tgname LIKE 'pgflatindex%'");
+        $this->assertCount(17, $names);
+        $this->assertSame($names, array_unique($names));
+        foreach (['pgflatindex_int_insert', 'pgflatindex_product_insert', 'pgflatindex_attribute_delete'] as $name) {
+            $this->connection->dropTrigger($name);
+            $this->assertFalse($this->storage->hasTriggers(), $name);
+            $this->assertFalse($this->storage->isCurrent(State::INDEXER), $name);
+            $this->assertTrue($this->storage->install(), 'The documents have to be checked');
+            $this->assertTrue($this->storage->hasTriggers(), $name);
+        }
+    }
+
+    public function testUpdateReplacesTheTriggersOfOlderVersions(): void
+    {
+        $this->connection->query(
+            'CREATE TRIGGER pgflatindex_insert AFTER INSERT ON catalog_product_entity_int REFERENCING NEW TABLE AS n'
+            . ' FOR EACH STATEMENT EXECUTE FUNCTION catalog_product_json_write()'
+        );
+        $this->storage->install();
+        $this->assertSame(17, (int)$this->connection->fetchOne("SELECT COUNT(*) FROM pg_trigger WHERE tgname LIKE 'pgflatindex%'"));
+        $this->assertTrue($this->storage->hasTriggers());
+    }
+
+    /**
      * The setting is saved as the admin and bin/magento config:set do. The triggers follow after the commit
      *
      * @magentoDbIsolation disabled

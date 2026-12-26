@@ -98,7 +98,7 @@ class Storage
         // Making a trigger waits for everybody who is writing to its table. So when all are made, nobody is left who
         // began to write with the old choice of attributes
         $isOtherChoice = $this->attributes->choose();
-        $this->installTriggers($table, $product);
+        $this->installTriggers($table);
         return !$wasFollowing || $isOtherChoice;
     }
 
@@ -107,13 +107,40 @@ class Storage
      */
     public function hasTriggers(): bool
     {
-        return (bool)$this->connection()->fetchOne($this->triggerSql());
+        return (bool)$this->connection()->fetchOne('SELECT 1 WHERE ' . $this->triggerSql());
     }
 
+    /**
+     * All of them have to be there: without one, the documents miss the values of a whole table
+     */
     private function triggerSql(): string
     {
-        return "SELECT 1 FROM pg_trigger WHERE tgname = 'pgflatindex_update' AND tgenabled <> 'D' AND tgrelid = to_regclass('"
-            . '"' . $this->resource->getTableName('catalog_product_entity_varchar') . "\"')";
+        $triggers = [];
+        foreach ($this->triggers() as $name => [$table]) {
+            $triggers[] = "(to_regclass('\"$table\"'), '$name')";
+        }
+        return "(SELECT count(*) FROM pg_trigger WHERE tgenabled <> 'D' AND (tgrelid, tgname) IN ("
+            . implode(', ', $triggers) . ')) = ' . count($triggers);
+    }
+
+    /**
+     * Magento takes the name of a trigger for unique in the whole database, and drops triggers by the name alone
+     *
+     * @return array<string, array{string, string, string}> Table, event and function of each trigger, by its name
+     */
+    private function triggers(): array
+    {
+        $function = $this->table();
+        $product = $this->resource->getTableName('catalog_product_entity');
+        $triggers = [];
+        foreach (array_keys(self::TYPES) as $type) {
+            foreach (['insert' => '_write', 'update' => '_write', 'delete' => '_delete'] as $event => $action) {
+                $triggers["pgflatindex_{$type}_$event"] = [$product . '_' . $type, $event, $function . $action];
+            }
+        }
+        $triggers['pgflatindex_product_insert'] = [$product, 'insert', $function . '_product'];
+        $triggers['pgflatindex_attribute_delete'] = [$this->resource->getTableName('eav_attribute'), 'delete', $function . '_attribute'];
+        return $triggers;
     }
 
     /**
@@ -124,7 +151,7 @@ class Storage
         return (bool)$this->connection()->fetchOne(
             'SELECT 1 FROM "' . $this->resource->getTableName('indexer_state') . "\" WHERE indexer_id = '$indexer'"
             . " AND status = 'valid' AND to_regclass('\"{$this->attributes->table()}\"') IS NOT NULL"
-            . ' AND EXISTS (' . $this->triggerSql() . ')'
+            . ' AND ' . $this->triggerSql()
         );
     }
 
@@ -155,9 +182,8 @@ class Storage
         return (bool)$connection->fetchOne($installed);
     }
 
-    private function installTriggers(string $table, string $product): void
+    private function installTriggers(string $table): void
     {
-        $attribute = $this->resource->getTableName('eav_attribute');
         $chosen = $this->attributes->table();
         // Rows are locked in the order of their ids, so that two processes that save the same products wait for each
         // other instead of a deadlock
@@ -206,14 +232,15 @@ class Storage
             . " JOIN \"$type\" t USING (entity_type_id) WHERE t.entity_type_code = '" . Product::ENTITY . "') o"
             . ' WHERE jsonb_exists_any(d.doc, o.codes); RETURN NULL;'
         );
-        foreach (array_keys(self::TYPES) as $type) {
-            $values = $product . '_' . $type;
-            $this->createTrigger($values, 'insert', 'NEW TABLE AS n', $table . '_write');
-            $this->createTrigger($values, 'update', 'NEW TABLE AS n', $table . '_write');
-            $this->createTrigger($values, 'delete', 'OLD TABLE AS o', $table . '_delete');
+        foreach ($this->triggers() as $name => [$on, $event, $function]) {
+            $rows = $event === 'delete' ? 'OLD TABLE AS o' : 'NEW TABLE AS n';
+            $this->run(
+                "CREATE OR REPLACE TRIGGER \"$name\" AFTER $event ON \"$on\""
+                . " REFERENCING $rows FOR EACH STATEMENT EXECUTE FUNCTION \"$function\"()"
+            );
+            // Its name until version 0.3.0, the same on every table
+            $this->run("DROP TRIGGER IF EXISTS \"pgflatindex_$event\" ON \"$on\"");
         }
-        $this->createTrigger($product, 'insert', 'NEW TABLE AS n', $table . '_product');
-        $this->createTrigger($attribute, 'delete', 'OLD TABLE AS o', $table . '_attribute');
     }
 
     /**
@@ -228,14 +255,6 @@ class Storage
     private function createFunction(string $name, string $body): void
     {
         $this->run("CREATE OR REPLACE FUNCTION \"$name\"() RETURNS trigger LANGUAGE plpgsql AS \$body\$ BEGIN $body END \$body\$");
-    }
-
-    private function createTrigger(string $table, string $event, string $rows, string $function): void
-    {
-        $this->run(
-            "CREATE OR REPLACE TRIGGER \"pgflatindex_$event\" AFTER $event ON \"$table\""
-            . " REFERENCING $rows FOR EACH STATEMENT EXECUTE FUNCTION \"$function\"()"
-        );
     }
 
     /**

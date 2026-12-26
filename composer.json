@@ -9,6 +9,7 @@
         "genaker/postgento-compatibility": "*",
         "magento/framework": "*",
         "magento/module-catalog": "*",
+        "magento/module-config": "*",
         "magento/module-eav": "*",
         "magento/module-indexer": "*",
         "magento/module-store": "*"

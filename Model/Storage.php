@@ -55,9 +55,12 @@ class Storage
 
     /**
      * Makes what is missing: the table, its indexes and the triggers. Safe to repeat.
+     *
+     * @return bool Whether the triggers were missing, so that the documents may be old
      */
-    public function install(): void
+    public function install(): bool
     {
+        $wasFollowing = $this->hasTriggers();
         $table = $this->table();
         $product = $this->resource->getTableName('catalog_product_entity');
         $columns = '';
@@ -91,6 +94,39 @@ class Storage
             );
         }
         $this->installTriggers($table, $product);
+        return !$wasFollowing;
+    }
+
+    /**
+     * Without the triggers nothing keeps the documents current, whatever the status of the index says
+     */
+    public function hasTriggers(): bool
+    {
+        return (bool)$this->connection()->fetchOne($this->triggerSql());
+    }
+
+    private function triggerSql(): string
+    {
+        return "SELECT 1 FROM pg_trigger WHERE tgname = 'pgflatindex_update' AND tgenabled <> 'D' AND tgrelid = to_regclass('"
+            . '"' . $this->resource->getTableName('catalog_product_entity_varchar') . "\"')";
+    }
+
+    /**
+     * Whether the indexer is valid and the triggers are there, asked in one small query
+     */
+    public function isCurrent(string $indexer): bool
+    {
+        return (bool)$this->connection()->fetchOne(
+            'SELECT 1 FROM "' . $this->resource->getTableName('indexer_state') . "\" WHERE indexer_id = '$indexer'"
+            . " AND status = 'valid' AND EXISTS (" . $this->triggerSql() . ')'
+        );
+    }
+
+    public function removeTriggers(): void
+    {
+        foreach (['write', 'delete', 'product', 'attribute'] as $function) {
+            $this->run("DROP FUNCTION IF EXISTS \"{$this->table()}_$function\"() CASCADE");
+        }
     }
 
     /**
@@ -173,11 +209,8 @@ class Storage
      */
     public function uninstall(): void
     {
-        $table = $this->table();
-        foreach (['write', 'delete', 'product', 'attribute'] as $function) {
-            $this->run("DROP FUNCTION IF EXISTS \"{$table}_$function\"() CASCADE");
-        }
-        $this->run("DROP TABLE IF EXISTS \"$table\"");
+        $this->removeTriggers();
+        $this->run("DROP TABLE IF EXISTS \"{$this->table()}\"");
     }
 
     private function createFunction(string $name, string $body): void

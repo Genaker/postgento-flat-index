@@ -12,21 +12,26 @@ use Magento\Framework\Mview\ActionInterface as ViewAction;
  */
 class Indexer implements IndexerAction, ViewAction
 {
-    public function __construct(private readonly Storage $storage)
+    public function __construct(private readonly Storage $storage, private readonly State $state)
     {
     }
 
     public function executeFull()
     {
-        if ($this->storage->isSupported()) {
+        if (!$this->storage->isSupported()) {
+            return;
+        }
+        if ($this->state->isEnabled()) {
             $this->storage->install();
             $this->storage->rebuild();
+        } else {
+            $this->storage->removeTriggers();
         }
     }
 
     public function executeList(array $ids)
     {
-        if ($ids && $this->storage->isSupported()) {
+        if ($ids && $this->storage->isSupported() && $this->state->isEnabled()) {
             $this->storage->rebuild($ids);
         }
     }

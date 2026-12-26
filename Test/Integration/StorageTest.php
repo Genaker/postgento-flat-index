@@ -3,10 +3,13 @@ declare(strict_types=1);
 
 namespace Genaker\PgFlatIndex\Test\Integration;
 
+use Genaker\PgFlatIndex\Model\State;
 use Magento\Catalog\Api\ProductRepositoryInterface;
 use Magento\Catalog\Model\Product\Action;
+use Magento\Config\Model\Config\Factory as ConfigFactory;
 use Magento\Eav\Model\Config as EavConfig;
 use Magento\Eav\Setup\EavSetup;
+use Magento\Framework\Indexer\IndexerRegistry;
 use Magento\Framework\Mview\TriggerCleaner;
 use Magento\Framework\Registry;
 use Magento\Store\Model\StoreManagerInterface;
@@ -129,6 +132,55 @@ class StorageTest extends ProductsTestCase
             ['entity_id = ?' => $this->ids[0], 'attribute_id = ?' => $this->nameId()]
         );
         $this->assertSame('After the upgrade', $this->document($this->ids[0])['name']);
+    }
+
+    /**
+     * The setting is saved as the admin and bin/magento config:set do. The triggers follow after the commit
+     *
+     * @magentoDbIsolation disabled
+     */
+    public function testSwitchedOffAndOn(): void
+    {
+        [$id] = $this->ids;
+        $indexer = $this->get(IndexerRegistry::class)->get(State::INDEXER);
+        $switch = function (string $value): void {
+            $config = $this->get(ConfigFactory::class)->create(['data' => ['scope' => 'default', 'scope_code' => null]]);
+            $config->setDataByPath(State::PATH, $value);
+            $config->save();
+        };
+        $isUsed = function (): bool {
+            $this->state()->forget();
+            $found = $this->products()->addAttributeToFilter('name', 'Changed meanwhile');
+            $this->assertSame(1, $found->getSize());
+            return str_contains((string)$found->getSelect(), $this->storage->table());
+        };
+        $config = $this->config();
+        try {
+            $config->setValue(State::PATH, '0');
+            $switch('0');
+            $this->assertFalse($this->storage->hasTriggers());
+            $this->get(Action::class)->updateAttributes([$id], ['name' => 'Changed meanwhile'], 0);
+            $this->assertSame('Red "big" jacket', $this->document($id)['name'], 'Nothing is written when it is off');
+            $this->assertFalse($isUsed());
+
+            // A reindex does not switch it on, and a value from env.php alone does not either
+            $indexer->reindexAll();
+            $this->assertFalse($this->storage->hasTriggers());
+            $config->setValue(State::PATH, '1');
+            $this->assertFalse($isUsed());
+
+            $switch('1');
+            $this->assertTrue($this->storage->hasTriggers());
+            $this->assertFalse($isUsed(), 'The documents are old until the reindex');
+            $indexer->load(State::INDEXER)->reindexAll();
+            $this->assertTrue($isUsed());
+            $this->assertSame(0, $this->storage->countDifferent());
+        } finally {
+            $this->storage->install();
+            $this->connection->delete('core_config_data', ['path = ?' => State::PATH]);
+            $this->connection->delete('catalog_product_entity', ['entity_id IN (?)' => $this->ids]);
+            $config->clean();
+        }
     }
 
     public function testUninstallLeavesNothing(): void

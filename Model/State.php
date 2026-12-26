@@ -4,7 +4,6 @@ declare(strict_types=1);
 namespace Genaker\PgFlatIndex\Model;
 
 use Magento\Framework\App\Config\ScopeConfigInterface;
-use Magento\Framework\Indexer\IndexerRegistry;
 
 /**
  * Whether lists may be read from the documents, as with Magento's flat catalog: the setting is on and the indexer is
@@ -15,29 +14,32 @@ class State
     public const INDEXER = 'catalog_product_json';
     public const PATH = 'catalog/frontend/product_json';
 
-    private ?bool $available = null;
+    /** Consumers and cron run for hours, and the index can be switched off meanwhile */
+    private const SECONDS = 1.0;
 
-    public function __construct(
-        private readonly ScopeConfigInterface $config,
-        private readonly IndexerRegistry $indexers,
-        private readonly Storage $storage
-    ) {
+    private bool $available = false;
+    private float $until = 0;
+
+    public function __construct(private readonly ScopeConfigInterface $config, private readonly Storage $storage)
+    {
     }
 
     public function isAvailable(): bool
     {
-        if ($this->available === null) {
-            // The questions below are selects too, and come back here
-            $this->available = false;
-            $this->available = $this->storage->isSupported()
-                && $this->config->isSetFlag(self::PATH)
-                && $this->indexers->get(self::INDEXER)->isValid();
+        if (microtime(true) >= $this->until) {
+            $this->available = $this->storage->isSupported() && $this->isEnabled() && $this->storage->isCurrent(self::INDEXER);
+            $this->until = microtime(true) + self::SECONDS;
         }
         return $this->available;
     }
 
+    public function isEnabled(): bool
+    {
+        return $this->config->isSetFlag(self::PATH);
+    }
+
     public function forget(): void
     {
-        $this->available = null;
+        $this->until = 0;
     }
 }

@@ -6,7 +6,6 @@ namespace Genaker\PgFlatIndex\Test\Integration;
 use Genaker\PgFlatIndex\Model\State;
 use Magento\Catalog\Model\Indexer\Category\Product as CategoryProducts;
 use Magento\Catalog\Model\Product\Action;
-use Magento\Framework\App\Config\MutableScopeConfigInterface;
 use Magento\Framework\Indexer\IndexerRegistry;
 use PHPUnit\Framework\Attributes\DataProvider;
 
@@ -113,7 +112,7 @@ class ListTest extends ProductsTestCase
         $state->forget();
         $this->assertTrue($isUsed(), 'The index is valid');
 
-        $config = $this->get(MutableScopeConfigInterface::class);
+        $config = $this->config();
         $config->setValue(State::PATH, '0');
         $state->forget();
         $this->assertFalse($isUsed(), 'The setting is off');

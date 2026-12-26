@@ -14,6 +14,7 @@ use Magento\Framework\DB\Adapter\AdapterInterface;
 use Magento\Framework\DB\Select;
 use Magento\Framework\DB\Select\SelectRenderer;
 use Magento\Framework\Indexer\IndexerRegistry;
+use Magento\TestFramework\App\Config as TestConfig;
 use Magento\TestFramework\Helper\Bootstrap;
 use PHPUnit\Framework\TestCase;
 
@@ -60,6 +61,7 @@ abstract class ProductsTestCase extends TestCase
     protected function readFromJson(bool $json = true): void
     {
         (new \ReflectionProperty(State::class, 'available'))->setValue($this->state(), $json);
+        (new \ReflectionProperty(State::class, 'until'))->setValue($this->state(), INF);
     }
 
     /**
@@ -71,6 +73,14 @@ abstract class ProductsTestCase extends TestCase
         $plugins = (new \ReflectionProperty($renderer, 'pluginList'))->getValue($renderer);
         $plugin = $plugins->getPlugin(SelectRenderer::class, 'genaker_pgflatindex_json');
         return (new \ReflectionProperty(ReadAttributesFromJson::class, 'state'))->getValue($plugin);
+    }
+
+    /**
+     * The configuration that the state asks, for the same reason
+     */
+    protected function config(): TestConfig
+    {
+        return (new \ReflectionProperty(State::class, 'config'))->getValue($this->state());
     }
 
     protected function products(int $store = 0): Collection

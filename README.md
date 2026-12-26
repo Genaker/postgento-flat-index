@@ -36,8 +36,16 @@ nothing of its own there and changes no core file: switch it off, and lists read
 ### What it costs
 
 - **Space:** 150 MB for the documents and about 60 MB for their indexes, for those 124,914 products.
-- **Writing:** the price of 5,000 products in one statement takes 530 ms instead of 200 ms. An import of 3,000 products
-  takes as long as before, 8 to 9 seconds.
+- **Writing:** the document is written while the product is saved, so saving takes longer, and nothing is left for later.
+  There is no changelog for this index. All the work together is less than with one:
+
+  | Price changed | No index | Changelog, then the index by cron | This module |
+  |---|---|---|---|
+  | 1 product | 5 ms | 6 + 6 ms | 11 ms |
+  | 500 products | 13 ms | 17 + 51 ms | 60 ms |
+  | 5,000 products | 98 ms | 146 + 517 ms | 428 ms |
+
+  An import of 3,000 products takes as long as without the module, 8 to 9 seconds. Other indexers keep their changelogs.
 
 ### Where it does not help
 
@@ -53,14 +61,23 @@ nothing of its own there and changes no core file: switch it off, and lists read
 In a shop on PostGento:
 
 ```bash
+bin/magento maintenance:enable
 composer require genaker/postgento-flat-index
 bin/magento module:enable Genaker_PgFlatIndex
+bin/magento cache:flush
+rm -rf generated/code generated/metadata
 bin/magento setup:upgrade
+bin/magento setup:di:compile
+bin/magento cache:flush
+bin/magento maintenance:disable
 bin/magento indexer:reindex catalog_product_json
 ```
 
-Run `bin/magento setup:di:compile` too if the shop runs in production mode. The first build takes about 15 seconds for
-124,914 products. Until it is done, lists read the attribute tables.
+The same steps, from `cache:flush` on, follow every update of the module. Do not leave out the cleaning: the cache and the
+generated classes keep the names of the old code, and commands then fail with "class does not exist". Restart PHP-FPM as
+well if OPcache does not look for changed files (`opcache.validate_timestamps=0`).
+
+The first build takes about 15 seconds for 124,914 products. Until it is done, lists read the attribute tables.
 
 The `pg_trgm` extension makes "part of the name" fast. It comes with PostgreSQL, and the module adds it if the database
 user may do so. Otherwise add it as a superuser and run `setup:upgrade` again:
@@ -73,13 +90,22 @@ CREATE EXTENSION pg_trgm;
 
 | What | Where |
 |---|---|
-| Read lists from the attribute tables again | **Stores > Configuration > Catalog > Catalog > Storefront > Read Product Attributes from JSON**, or `bin/magento config:set catalog/frontend/product_json 0` |
+| Switch the index off or on | **Stores > Configuration > Catalog > Catalog > Storefront > Use Flat JSON Index for Products**, or `bin/magento config:set catalog/frontend/product_json 0` |
 | Compare all documents with the attribute tables | `bin/magento postgento:flat-index:check` |
 | Repair them | `bin/magento indexer:reindex catalog_product_json`: writes only the documents that differ |
 | Remove the module with its table and triggers | `bin/magento module:uninstall --remove-data Genaker_PgFlatIndex` |
 
-With the setting off, or the module disabled, the triggers go on keeping the documents current. Only an uninstall with
-`--remove-data` removes them.
+| Setting | Lists read | Triggers | Saving a product |
+|---|---|---|---|
+| Enabled (default) | The documents, once the index is valid | Yes | Writes the document too |
+| Disabled | The attribute tables | Removed | As without the module |
+
+After it is enabled again the index is invalid, because products may have changed meanwhile. Lists read the attribute
+tables until cron or `indexer:reindex` has checked the documents. If the setting is locked in `app/etc/env.php` or
+`config.php`, run `bin/magento setup:upgrade` after a change of it.
+
+Before the code of the module is deleted by hand, switch the index off, then run `module:disable`. Otherwise the triggers
+stay in the database.
 
 ## How it works
 

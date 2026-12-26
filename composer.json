@@ -1,0 +1,24 @@
+{
+    "name": "genaker/postgento-flat-index",
+    "description": "A flat index of Magento products in PostgreSQL: all attributes of a product in one JSON document, kept current by triggers",
+    "type": "magento2-module",
+    "license": "Apache-2.0",
+    "require": {
+        "php": ">=8.2",
+        "ext-pdo_pgsql": "*",
+        "genaker/postgento-compatibility": "*",
+        "magento/framework": "*",
+        "magento/module-catalog": "*",
+        "magento/module-eav": "*",
+        "magento/module-indexer": "*",
+        "magento/module-store": "*"
+    },
+    "autoload": {
+        "files": [
+            "registration.php"
+        ],
+        "psr-4": {
+            "Genaker\\PgFlatIndex\\": ""
+        }
+    }
+}

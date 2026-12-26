@@ -1,0 +1,5 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:framework:Mview/etc/mview.xsd">
+    <!-- Every indexer needs a view. This one follows no tables: the triggers of the module write the documents themselves -->
+    <view id="catalog_product_json_dummy" class="Magento\Framework\Indexer\Action\Dummy" group="indexer"/>
+</config>

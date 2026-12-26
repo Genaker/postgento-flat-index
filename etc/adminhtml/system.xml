@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:module:Magento_Config:etc/system_file.xsd">
+    <system>
+        <section id="catalog">
+            <group id="frontend">
+                <field id="product_json" translate="label comment" type="select" sortOrder="101" showInDefault="1" canRestore="1">
+                    <label>Read Product Attributes from JSON</label>
+                    <comment>Product lists filter and sort by the JSON document of a product instead of the attribute tables. The result is the same.</comment>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                </field>
+            </group>
+        </section>
+    </system>
+</config>

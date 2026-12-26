@@ -1,0 +1,104 @@
+# PostGento flat index (`Genaker_PgFlatIndex`)
+
+Part of [PostGento](https://github.com/Genaker/postgento), Magento on PostgreSQL. Optional.
+
+Magento keeps every attribute value of a product in a row of its own (EAV), so a list of products that is filtered by
+price and color and sorted by name joins an attribute table three times, or six times in a store view. This module keeps
+all attributes of a product in one JSON document, and lists of products read that document.
+
+It takes the idea of Magento's Flat Catalog and leaves out its limits:
+
+| | Flat Catalog of Magento | This module |
+|---|---|---|
+| Attributes | Those used in product listing | All of them, new ones too |
+| Where it is used | Storefront | Admin and storefront |
+| Products that are switched off | Not included | Included |
+| After a product is saved | Waits for the indexer | Current at once, in the same transaction |
+| New attribute | The table is built again | Nothing to do |
+
+The attribute tables stay the place where Magento keeps its values, and indexers go on reading them. The module writes
+nothing of its own there and changes no core file: switch it off, and lists read the attribute tables again.
+
+## Speed
+
+124,914 products, PostgreSQL 18, one page of a list. The products and their order are the same in both columns.
+
+| List | Attribute tables | Flat index |
+|---|---|---|
+| Admin, sorted by name | 101 ms | 2.2 ms |
+| Admin, sorted by price | 71 ms | 2.2 ms |
+| Admin, part of the name | 46 ms | 2.4 ms |
+| Admin, price + color + status, sorted by name | 211 ms | 3.1 ms |
+| Admin, URL key is exactly ... | 23 ms | 1.9 ms |
+| Storefront collection, sorted by name | 546 ms | 226 ms |
+| Storefront collection, price range, sorted by price | 141 ms | 78 ms |
+
+### What it costs
+
+- **Space:** 150 MB for the documents and about 60 MB for their indexes, for those 124,914 products.
+- **Writing:** the price of 5,000 products in one statement takes 530 ms instead of 200 ms. An import of 3,000 products
+  takes as long as before, 8 to 9 seconds.
+
+### Where it does not help
+
+- Counting the products of a filter "is not" or "is empty" takes longer than from the attribute tables: 93 ms instead of
+  41 ms, and 65 ms instead of 49 ms.
+- Sorting by an attribute other than the name and the price reads the attribute tables, as without the module.
+- Category pages and search get their products from the search engine, and few of their queries change.
+
+## Installation
+
+In a shop on PostGento:
+
+```bash
+composer require genaker/postgento-flat-index
+bin/magento module:enable Genaker_PgFlatIndex
+bin/magento setup:upgrade
+bin/magento indexer:reindex catalog_product_json
+```
+
+Run `bin/magento setup:di:compile` too if the shop runs in production mode. The first build takes about 15 seconds for
+124,914 products. Until it is done, lists read the attribute tables.
+
+The `pg_trgm` extension makes "part of the name" fast. It comes with PostgreSQL, and the module adds it if the database
+user may do so. Otherwise add it as a superuser and run `setup:upgrade` again:
+
+```sql
+CREATE EXTENSION pg_trgm;
+```
+
+## Settings and commands
+
+| What | Where |
+|---|---|
+| Read lists from the attribute tables again | **Stores > Configuration > Catalog > Catalog > Storefront > Read Product Attributes from JSON**, or `bin/magento config:set catalog/frontend/product_json 0` |
+| Compare all documents with the attribute tables | `bin/magento postgento:flat-index:check` |
+| Repair them | `bin/magento indexer:reindex catalog_product_json`: writes only the documents that differ |
+| Remove the module with its table and triggers | `bin/magento module:uninstall --remove-data Genaker_PgFlatIndex` |
+
+With the setting off, or the module disabled, the triggers go on keeping the documents current. Only an uninstall with
+`--remove-data` removes them.
+
+## How it works
+
+- **Table** `catalog_product_json`: one row for a product and one more for each store view in which it has values of its
+  own. `name`, `price`, `status` and `visibility` are columns too, computed by the database from the document.
+- **Triggers** on the five attribute tables write the document in the transaction that saves the product. They run once
+  for a statement, not for each row, so a mass action writes a document once.
+- **Indexes:** one for the values of all attributes (`attribute = value` and lists of values), one each for the order by
+  name and by price, and one for parts of the name.
+- **Reading:** when Magento turns a product collection into SQL, the joins of attribute tables become one join of the
+  document. A select that needs anything else from those tables is left as it is.
+
+## Tests
+
+```bash
+vendor/bin/phpunit -c dev/tests/unit/phpunit.xml.dist vendor/genaker/postgento-flat-index/Test/Unit
+```
+
+The integration tests compare lists read from both places, and the documents with the attribute tables after Magento
+saves, changes in bulk and deletes products. They run on GitHub after every change.
+
+## License
+
+[Apache 2.0](LICENSE)

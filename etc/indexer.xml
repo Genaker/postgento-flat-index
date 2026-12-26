@@ -1,0 +1,8 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:framework:Indexer/etc/indexer.xsd">
+    <!-- Triggers keep the documents current, so there is no changelog and the view has no subscriptions -->
+    <indexer id="catalog_product_json" view_id="catalog_product_json_dummy" class="Genaker\PgFlatIndex\Model\Indexer">
+        <title translate="true">Product Flat JSON</title>
+        <description translate="true">Attributes of a product as one JSON document. Triggers keep it current; a reindex checks and repairs it</description>
+    </indexer>
+</config>

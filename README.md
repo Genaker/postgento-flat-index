@@ -1,4 +1,4 @@
-# PostGento flat index (`Genaker_PgFlatIndex`)
+# PostGento JSON index (`Genaker_PgFlatIndex`)
 
 Part of [PostGento](https://github.com/Genaker/postgento), Magento on PostgreSQL. Optional.
 
@@ -24,7 +24,7 @@ nothing of its own there and changes no core file: switch it off, and lists read
 
 124,914 products, PostgreSQL 18, one page of a list. The products and their order are the same in both columns.
 
-| List | Attribute tables | Flat index |
+| List | Attribute tables | JSON index |
 |---|---|---|
 | Admin, sorted by name | 101 ms | 2.2 ms |
 | Admin, sorted by price | 71 ms | 2.2 ms |
@@ -37,7 +37,7 @@ nothing of its own there and changes no core file: switch it off, and lists read
 Once the products of a list are known, Magento loads their values. This is the time of a whole collection with the
 attributes of a catalog page, PHP included, and the values are the same in both columns:
 
-| Products in the list | Attribute tables | Flat index |
+| Products in the list | Attribute tables | JSON index |
 |---|---|---|
 | 12 | 1.7 ms | 0.7 ms |
 | 36 | 2.8 ms | 1.0 ms |

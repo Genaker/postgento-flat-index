@@ -24,7 +24,7 @@ class CheckCommand extends Command
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
         if (!$this->storage->hasTriggers()) {
-            $output->writeln('The flat index is switched off: lists of products read the attribute tables.');
+            $output->writeln('The JSON index is switched off: lists of products read the attribute tables.');
             return Command::SUCCESS;
         }
         $codes = $this->attributes->codes();

@@ -13,7 +13,7 @@ use Magento\Framework\Model\ResourceModel\AbstractResource;
 use Magento\Framework\Registry;
 
 /**
- * The setting that switches the flat index on and off, saved in the admin or with bin/magento config:set
+ * The setting that switches the JSON index on and off, saved in the admin or with bin/magento config:set
  */
 class Enabled extends Value
 {

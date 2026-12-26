@@ -3,6 +3,10 @@ declare(strict_types=1);
 
 namespace Genaker\PgFlatIndex\Test\Integration;
 
+use Genaker\PgFlatIndex\Model\Config\Excluded;
+use Genaker\PgFlatIndex\Model\Config\ProductAttributes;
+use Genaker\PgFlatIndex\Model\Switcher;
+use Magento\Framework\App\Config\MutableScopeConfigInterface;
 use Genaker\PgFlatIndex\Model\Attributes;
 use Genaker\PgFlatIndex\Model\State;
 use Magento\Catalog\Model\Product\Action;
@@ -25,7 +29,7 @@ class AttributesTest extends ProductsTestCase
 {
     private const CODE = 'chosen_test';
     private const NONE = ['used_in_product_listing' => 0, 'used_for_sort_by' => 0, 'is_filterable' => 0,
-        'is_used_for_promo_rules' => 0, 'is_filterable_in_grid' => 0];
+        'is_used_for_promo_rules' => 0, 'is_filterable_in_grid' => 0, 'is_visible_on_front' => 0, 'is_html_allowed_on_front' => 0];
 
     public function testOnlyChosenAttributesAreInADocument(): void
     {
@@ -123,6 +127,53 @@ class AttributesTest extends ProductsTestCase
         $this->assertTrue($this->indexer()->isValid());
         $this->storage->install();
         $this->assertContains('name', $this->codes());
+    }
+
+    /**
+     * The description is allowed to have HTML in the storefront, and only the setting keeps it out
+     */
+    public function testExcludedAttributes(): void
+    {
+        $this->get(Action::class)->updateAttributes($this->ids, ['description' => 'Long', 'short_description' => 'Short'], 0);
+        $this->assertNotContains('description', $this->codes());
+
+        $this->exclude(['description']);
+        $this->assertTrue($this->indexer()->isValid(), 'Nothing has changed');
+        $this->exclude(['short_description', 'name', "it's"]);
+        $this->assertFalse($this->indexer()->isValid());
+        $this->assertSame('Short', $this->document($this->ids[0])['short_description'], 'As it was until the reindex');
+        $this->indexer()->reindexAll();
+        $document = $this->document($this->ids[0]);
+        $this->assertSame('Long', $document['description']);
+        $this->assertArrayNotHasKey('short_description', $document);
+        $this->assertArrayHasKey('name', $document, 'The documents have a column for the name');
+        $this->assertSame(0, $this->storage->countDifferent());
+
+        $this->exclude([]);
+        $this->indexer()->reindexAll();
+        $this->assertSame(['Long', 'Short'], [
+            $this->document($this->ids[0])['description'], $this->document($this->ids[0])['short_description'],
+        ]);
+    }
+
+    public function testAttributesToExcludeInTheAdmin(): void
+    {
+        $codes = array_column($this->get(ProductAttributes::class)->toOptionArray(), 'value');
+        $this->assertContains('description', $codes);
+        $this->assertSame([], array_intersect(['name', 'price', 'status', 'visibility', 'sku'], $codes));
+    }
+
+    /**
+     * As the form of the settings saves it. The transaction of the test is never committed, so its callback is called here
+     */
+    private function exclude(array $codes): void
+    {
+        $value = Bootstrap::getObjectManager()->create(Excluded::class)
+            ->setPath(Attributes::EXCLUDED)->setScope('default')->setScopeId(0)->setValue($codes);
+        $value->beforeSave();
+        $this->config()->setValue(Attributes::EXCLUDED, $value->getValue());
+        $this->get(MutableScopeConfigInterface::class)->setValue(Attributes::EXCLUDED, $value->getValue());
+        $this->get(Switcher::class)->exclude($value->getValue());
     }
 
     public function testDeletedAttributeOfACustomerWithTheSameCode(): void

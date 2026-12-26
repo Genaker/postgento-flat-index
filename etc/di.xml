@@ -3,6 +3,9 @@
     <type name="Magento\Framework\DB\Select\SelectRenderer">
         <plugin name="genaker_pgflatindex_json" type="Genaker\PgFlatIndex\Plugin\ReadAttributesFromJson"/>
     </type>
+    <type name="Magento\Catalog\Model\ResourceModel\Product\Collection">
+        <plugin name="genaker_pgflatindex_values" type="Genaker\PgFlatIndex\Plugin\LoadValuesFromJson"/>
+    </type>
     <type name="Magento\Framework\Console\CommandListInterface">
         <arguments>
             <argument name="commands" xsi:type="array">

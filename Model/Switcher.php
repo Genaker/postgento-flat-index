@@ -13,6 +13,7 @@ class Switcher
     public function __construct(
         private readonly Storage $storage,
         private readonly State $state,
+        private readonly Attributes $attributes,
         private readonly IndexerRegistry $indexers
     ) {
     }
@@ -28,5 +29,18 @@ class Switcher
             $this->indexers->get(State::INDEXER)->invalidate();
         }
         $this->state->forget();
+    }
+
+    /**
+     * The documents keep the attributes that they have until a reindex
+     *
+     * @param string $codes Attributes that have to stay out of the documents, with commas
+     */
+    public function exclude(string $codes): void
+    {
+        if ($this->storage->isSupported() && $this->storage->hasTriggers() && $this->attributes->isOther($codes)) {
+            $this->indexers->get(State::INDEXER)->invalidate();
+            $this->state->forget();
+        }
     }
 }

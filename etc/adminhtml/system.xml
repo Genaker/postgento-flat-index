@@ -5,9 +5,17 @@
             <group id="frontend">
                 <field id="product_json" translate="label comment" type="select" sortOrder="101" showInDefault="1">
                     <label>Use Flat JSON Index for Products</label>
-                    <comment>Product lists read one JSON document per product instead of the attribute tables. The result is the same. The documents have the attributes used in product listing, for sorting, in layered navigation, in promo rules or as a filter of the product grid (Stores > Attributes > Product). After switching it on, the lists wait for a reindex of "Product Flat JSON".</comment>
+                    <comment>Product lists read one JSON document per product instead of the attribute tables. The result is the same. The documents have the attributes that the storefront shows or lists need, by their properties in Stores > Attributes > Product. After switching it on, the lists wait for a reindex of "Product Flat JSON".</comment>
                     <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
                     <backend_model>Genaker\PgFlatIndex\Model\Config\Enabled</backend_model>
+                </field>
+                <field id="product_json_exclude" translate="label comment" type="multiselect" sortOrder="102" showInDefault="1">
+                    <label>Keep out of the Flat JSON Index</label>
+                    <comment>Long texts make the documents large and saving slower. When a page needs one of these attributes, it is read from its own table. A change waits for a reindex of "Product Flat JSON".</comment>
+                    <source_model>Genaker\PgFlatIndex\Model\Config\ProductAttributes</source_model>
+                    <backend_model>Genaker\PgFlatIndex\Model\Config\Excluded</backend_model>
+                    <can_be_empty>1</can_be_empty>
+                    <depends><field id="product_json">1</field></depends>
                 </field>
             </group>
         </section>

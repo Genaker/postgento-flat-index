@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Genaker\PgFlatIndex\Model;
 
 use Magento\Catalog\Model\Product;
+use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\App\ResourceConnection;
 
 /**
@@ -19,12 +20,17 @@ use Magento\Framework\App\ResourceConnection;
 class Attributes
 {
     public const TABLE = 'catalog_product_json_attribute';
+    /** Codes of attributes that stay out of the documents, although their properties choose them */
+    public const EXCLUDED = 'catalog/frontend/product_json_exclude';
 
     private const PROPERTIES = 'c.used_in_product_listing = 1 OR c.used_for_sort_by = 1 OR c.is_filterable > 0'
-        . ' OR c.is_used_for_promo_rules = 1 OR c.is_filterable_in_grid = 1';
+        . ' OR c.is_used_for_promo_rules = 1 OR c.is_filterable_in_grid = 1'
+        . ' OR c.is_visible_on_front = 1 OR c.is_html_allowed_on_front = 1';
 
-    public function __construct(private readonly ResourceConnection $resource)
-    {
+    public function __construct(
+        private readonly ResourceConnection $resource,
+        private readonly ScopeConfigInterface $config
+    ) {
     }
 
     public function table(): string
@@ -67,6 +73,18 @@ class Attributes
     }
 
     /**
+     * Whether another choice than that of the documents follows from a list of excluded attributes
+     */
+    public function isOther(string $excluded): bool
+    {
+        $chosen = "SELECT attribute_id FROM ({$this->chosenSql(null, $excluded)}) s";
+        $kept = "SELECT attribute_id FROM \"{$this->table()}\"";
+        return (bool)$this->resource->getConnection()->fetchOne(
+            "SELECT 1 WHERE EXISTS ($chosen EXCEPT $kept) OR EXISTS ($kept EXCEPT $chosen)"
+        );
+    }
+
+    /**
      * @return string[]
      */
     public function codes(): array
@@ -81,14 +99,16 @@ class Attributes
         );
     }
 
-    private function chosenSql(?int $id = null): string
+    private function chosenSql(?int $id = null, ?string $excluded = null): string
     {
+        $excluded = array_filter(array_map('trim', explode(',', $excluded ?? (string)$this->config->getValue(self::EXCLUDED))));
+        $without = $excluded ? ' AND a.attribute_code NOT IN (' . $this->resource->getConnection()->quote($excluded) . ')' : '';
         return 'SELECT a.attribute_id, a.attribute_code FROM "' . $this->resource->getTableName('eav_attribute') . '" a'
             . ' JOIN "' . $this->resource->getTableName('catalog_eav_attribute') . '" c ON c.attribute_id = a.attribute_id'
             . ' JOIN "' . $this->resource->getTableName('eav_entity_type') . '" t ON t.entity_type_id = a.entity_type_id'
             . " WHERE t.entity_type_code = '" . Product::ENTITY . "'"
             . " AND a.backend_type IN ('" . implode("','", array_keys(Storage::TYPES)) . "')"
-            . " AND (a.attribute_code IN ('" . implode("','", array_keys(Storage::COLUMNS)) . "') OR " . self::PROPERTIES . ')'
+            . " AND (a.attribute_code IN ('" . implode("','", array_keys(Storage::COLUMNS)) . "') OR (" . self::PROPERTIES . ')' . $without . ')'
             . ($id === null ? '' : " AND a.attribute_id = $id");
     }
 

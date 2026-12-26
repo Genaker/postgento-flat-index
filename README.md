@@ -4,7 +4,8 @@ Part of [PostGento](https://github.com/Genaker/postgento), Magento on PostgreSQL
 
 Magento keeps every attribute value of a product in a row of its own (EAV), so a list of products that is filtered by
 price and color and sorted by name joins an attribute table three times, or six times in a store view. This module keeps
-the attributes that lists need in one JSON document per product, and lists of products read that document.
+the attributes that lists need in one JSON document per product, and lists of products read that document: to filter and
+sort, and to get the values they show.
 
 It takes the idea of Magento's Flat Catalog and leaves out its limits:
 
@@ -32,6 +33,15 @@ nothing of its own there and changes no core file: switch it off, and lists read
 | Admin, URL key is exactly ... | 23 ms | 1.9 ms |
 | Storefront collection, sorted by name | 540 to 580 ms | 220 to 350 ms |
 | Storefront collection, price range, sorted by price | 141 ms | 78 ms |
+
+Once the products of a list are known, Magento loads their values. This is the time of a whole collection with the
+attributes of a catalog page, PHP included, and the values are the same in both columns:
+
+| Products in the list | Attribute tables | Flat index |
+|---|---|---|
+| 12 | 1.7 ms | 0.7 ms |
+| 36 | 2.8 ms | 1.0 ms |
+| 200 | 21.7 ms | 4.8 ms |
 
 ### What it costs
 
@@ -69,7 +79,10 @@ nothing of its own there and changes no core file: switch it off, and lists read
   takes longer than its table: 79 ms instead of 27 ms for a part of the meta title.
 - A storefront collection of the whole catalog sorted by the price index takes 270 to 680 ms, and 390 to 500 ms from the
   attribute tables: nearly all products are read either way, and the time depends on how many processes PostgreSQL uses.
-- Category pages and search get their products from the search engine, and few of their queries change.
+- Category pages and search get their products from the search engine. The values of those products come from the documents,
+  which is one or a few of the hundreds of queries of such a page, so the page as a whole is hardly faster.
+- A list that asks for every attribute (`*`) gets most values from the documents and the rest from the attribute tables,
+  and takes as long as without the module.
 
 ## Installation
 
@@ -111,11 +124,17 @@ is in the documents when one of these is on:
 - Used for Sorting in Product Listing
 - Use in Layered Navigation
 - Use for Promo Rule Conditions
+- Visible on Catalog Pages on Storefront
+- Allow HTML Tags on Storefront
 - Use in Filter Options, which adds it to the filters of the product grid in the admin
 
 The name, the price, the status and the visibility are always there. In a shop with Magento's sample data these are 56 of 74
-attributes. What is left out is what no list asks for, such as the long description: it alone was more than half of all the
-data. A list that is filtered by such an attribute reads its table, and the result is the same.
+attributes.
+
+**To leave attributes out** and save space, choose them in **Stores > Configuration > Catalog > Catalog > Storefront > Keep
+out of the Flat JSON Index**. The long description is there from the start: with descriptions the documents take 137 MB
+instead of 64 MB, and changing prices takes a third longer. Magento reads what is not in the documents from the attribute
+tables, and the result is the same.
 
 - **A new attribute** is in the documents from its first value on. Nothing has to be built.
 - **A changed property** makes the index invalid, as in Magento's flat catalog. Lists read the attribute tables until cron
@@ -142,6 +161,7 @@ what was just saved. An index for each attribute would only help to sort by it, 
 | What | Where |
 |---|---|
 | Switch the index off or on | **Stores > Configuration > Catalog > Catalog > Storefront > Use Flat JSON Index for Products**, or `bin/magento config:set catalog/frontend/product_json 0` |
+| Leave attributes out | **Keep out of the Flat JSON Index**, in the same place. Run `indexer:reindex catalog_product_json` after a change, or wait for cron |
 | Show the attributes, and compare all documents with the attribute tables | `bin/magento postgento:flat-index:check` |
 | Repair them | `bin/magento indexer:reindex catalog_product_json`: writes only the documents that differ |
 | Remove the module with its table and triggers | `bin/magento module:uninstall --remove-data Genaker_PgFlatIndex` |
@@ -166,10 +186,14 @@ stay in the database.
 - **Triggers** on the five attribute tables write the document in the transaction that saves the product. They run once
   for a statement, not for each row, so a mass action writes a document once. There is no changelog, and nothing waits for
   cron after a product is saved.
+  If any of the 17 triggers is missing, lists read the attribute tables, until `setup:upgrade` or `indexer:reindex
+  catalog_product_json` has made it again and checked the documents.
 - **Indexes:** one for the values of all attributes (`attribute = value` and lists of values), one each for the order by
   name and by price, and one for parts of the name.
 - **Reading:** when Magento turns a product collection into SQL, the joins of attribute tables become one join of the
-  document. A select that needs anything else from those tables is left as it is.
+  document. A select that needs anything else from those tables is left as it is. When Magento then loads the values of the
+  products, one query gets their documents, and only attributes that are not in them are read from the attribute tables. If
+  a product of the list has no document, all values of that list come from the attribute tables.
 
 ## Tests
 
@@ -179,7 +203,7 @@ vendor/bin/phpunit -c dev/tests/unit/phpunit.xml.dist vendor/genaker/postgento-f
 
 The integration tests read the same list with the index and without it, and expect the same products in the same order: for
 every type of attribute, every condition and sort order, in the admin and in a store, before and after products change and
-after a reindex. They also compare the documents with the attribute tables after Magento saves, changes in bulk and deletes
+after a reindex. They compare the loaded values too, those of store views included. They also compare the documents with the attribute tables after Magento saves, changes in bulk and deletes
 products, and switch the index off and on. They run on GitHub after every change.
 
 ## License

@@ -20,6 +20,9 @@ It takes the idea of Magento's Flat Catalog and leaves out its limits:
 The attribute tables stay the place where Magento keeps its values, and indexers go on reading them. The module writes
 nothing of its own there and changes no core file: switch it off, and lists read the attribute tables again.
 
+There is no changelog and no wait for cron: triggers write the values straight into the JSON document when a product is
+saved. [What is in the JSON index, and how it stays current](docs/JSON-INDEX.md) has the details.
+
 ## Speed
 
 124,914 products, PostgreSQL 18, one page of a list. The products and their order are the same in both columns.
@@ -132,14 +135,8 @@ The name, the price, the status and the visibility are always there. In a shop w
 attributes.
 
 **To leave attributes out** and save space, choose them in **Stores > Configuration > Catalog > Catalog > Storefront > Keep
-out of the Flat JSON Index**. The long description is there from the start: with descriptions the documents take 137 MB
-instead of 64 MB, and changing prices takes a third longer. Magento reads what is not in the documents from the attribute
-tables, and the result is the same.
-
-- **A new attribute** is in the documents from its first value on. Nothing has to be built.
-- **A changed property** makes the index invalid, as in Magento's flat catalog. Lists read the attribute tables until cron
-  or `indexer:reindex` has built it, about 12 seconds for 124,914 products.
-- **An attribute added by code** with `EavSetup` is there after the next `setup:upgrade` and reindex.
+out of the Flat JSON Index**. The long description is on that list from the start, and you can take it off.
+[What is in the JSON index](docs/JSON-INDEX.md) explains the choice, the description and what needs a reindex.
 
 `bin/magento postgento:flat-index:check` prints the attributes that are in the documents.
 

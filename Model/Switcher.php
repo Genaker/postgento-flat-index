@@ -49,6 +49,20 @@ class Switcher
     }
 
     /**
+     * Who writes the rows for filters from now on. Without the cron job what waits is written at once
+     */
+    public function filtersByCron(bool $byCron): void
+    {
+        if (!$this->storage->isSupported() || !$this->filters->hasTriggers()) {
+            return;
+        }
+        $this->filters->installTriggerFunctions($byCron);
+        if (!$byCron) {
+            $this->filters->flush();
+        }
+    }
+
+    /**
      * The documents keep the attributes that they have until a reindex
      *
      * @param string $codes Attributes that have to stay out of the documents, with commas

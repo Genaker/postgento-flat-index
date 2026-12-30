@@ -116,6 +116,23 @@ table, `catalog_product_json_filter`. The row of a main product has its own opti
 - **When it is written:** in the transaction that saves the value or the link of a variant. A changed price or name does not
   touch it. Two processes that save variants of one product wait for each other for that moment.
 
+### Written by the save or by cron
+
+By default the transaction that saves a value writes the row. For a large import switch to cron, and back afterwards:
+
+```bash
+bin/magento config:set catalog/frontend/product_json_filters_by_cron 1
+# the import
+bin/magento config:set catalog/frontend/product_json_filters_by_cron 0   # writes what still waits
+```
+
+The triggers stay as they are; the setting changes what their functions do. By cron they only put the ID of the product
+into `catalog_product_json_filter_queue`, and the job `genaker_pgflatindex_flush_filters` writes each row once a minute,
+however often the product changed. Until then the filters and the list of variants are as before the change.
+
+500 variants saved one after another, each with a new color, size, status and price, took 0.75 s by cron and 24 ms for the
+job, instead of 2.96 s (SQL alone, sample data).
+
 With Magento's sample data (2,046 products) saving the color of one variant takes 3.1 ms instead of 0.5 ms, the status of 500
 variants 140 ms instead of 97 ms, and the price of one variant takes as long as before.
 

@@ -3,7 +3,9 @@ declare(strict_types=1);
 
 namespace Genaker\PgFlatIndex\Test\Integration;
 
+use Genaker\PgFlatIndex\Cron\FlushFilters;
 use Genaker\PgFlatIndex\Model\Filters;
+use Genaker\PgFlatIndex\Model\Switcher;
 use Magento\Eav\Model\Config as EavConfig;
 
 /**
@@ -100,6 +102,31 @@ class FiltersTest extends ProductsTestCase
         $this->assertSame(0, $this->storage->countDifferent());
     }
 
+    public function testByCronTheRowIsWrittenOnceFromTheQueue(): void
+    {
+        [$main, $first, $second] = $this->ids;
+        $queue = "SELECT COUNT(*) FROM {$this->filters->table()}_queue";
+        $this->filters->installTriggerFunctions(true);
+        $this->color($first, 13);
+        $this->color($first, 14);
+        $this->enable($second, 2);
+        $this->assertSame([11, 12], $this->options($main), 'The save does not write the row');
+        $this->assertGreaterThan(0, (int)$this->connection->fetchOne($queue));
+        $this->assertSame(0, $this->storage->countDifferent(), 'What waits is not an error');
+        $this->get(FlushFilters::class)->execute();
+        $this->assertSame([14], $this->options($main));
+        $this->assertSame([$first], $this->variants($main));
+        $this->assertSame(0, (int)$this->connection->fetchOne($queue));
+        // Switched back, what waits is written and the save writes the row again
+        $this->enable($second, 1);
+        $this->get(Switcher::class)->filtersByCron(false);
+        $this->assertSame([12, 14], $this->options($main));
+        $this->color($first, 11);
+        $this->assertSame([11, 12], $this->options($main));
+        $this->assertSame(0, (int)$this->connection->fetchOne($queue));
+        $this->assertSame(0, $this->storage->countDifferent());
+    }
+
     public function testRebuildRepairsAndDeletedAttributeIsGone(): void
     {
         [$main] = $this->ids;
@@ -123,7 +150,7 @@ class FiltersTest extends ProductsTestCase
         $this->storage->install();
         $this->assertSame(0, (int)$this->connection->fetchOne(
             "SELECT (SELECT COUNT(*) FROM pg_proc WHERE proname LIKE 'catalog\\_product\\_json\\_filter%')"
-            . " + (SELECT COUNT(*) FROM pg_tables WHERE tablename = 'catalog_product_json_filter')"
+            . " + (SELECT COUNT(*) FROM pg_tables WHERE tablename LIKE 'catalog\\_product\\_json\\_filter%')"
         ));
         $this->color($this->ids[1], 14);
         $this->assertSame('14', $this->document($this->ids[1])['color']);

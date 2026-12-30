@@ -21,6 +21,11 @@ use Magento\Framework\App\ResourceConnection;
  * Magento itself does not read these documents, they are for a storefront that counts filters in the database. So they are
  * off until the setting is on. Neither stock nor websites are in them: a reader has to look at those itself.
  *
+ * By default a row is written by the transaction that changes the value. With "by cron" the same triggers only put the ID of
+ * the product into a queue, and the cron job writes each row once: many changes of one product, as in an import, cost little,
+ * and the rows are old for up to a minute. The setting changes the trigger functions, the triggers themselves stay, so no
+ * change is lost while it is switched.
+ *
  * Triggers follow the long documents (see Storage) and the links of variants. The row of store 0 is locked before the options
  * are read, so two processes that save two variants of one product wait for each other, and no option is lost.
  */
@@ -28,6 +33,7 @@ class Filters
 {
     public const TABLE = 'catalog_product_json_filter';
     public const PATH = 'catalog/frontend/product_json_filters';
+    public const BY_CRON = 'catalog/frontend/product_json_filters_by_cron';
 
     public function __construct(
         private readonly ResourceConnection $resource,
@@ -69,7 +75,8 @@ class Filters
         // A table that was made before the variants were kept
         $this->run("ALTER TABLE \"$table\" ADD COLUMN IF NOT EXISTS variants bigint[] NOT NULL DEFAULT '{}'");
         $isOlder = !$this->hasVariants();
-        $this->installFunctions($table);
+        $this->installFunctions($table, $isOlder);
+        $this->installTriggerFunctions($this->config->isSetFlag(self::BY_CRON));
         foreach ($this->triggers() as $name => [$on, $event, $function, $rows]) {
             $this->run(
                 "CREATE OR REPLACE TRIGGER \"$name\" AFTER $event ON \"$on\" REFERENCING $rows"
@@ -103,6 +110,25 @@ class Filters
         ) === count($names);
     }
 
+    /**
+     * Writes the rows of the products that wait in the queue
+     *
+     * @return int Number of products
+     */
+    public function flush(): int
+    {
+        if (!$this->hasTriggers()) {
+            return 0;
+        }
+        $count = 0;
+        // in parts, each in a transaction of its own
+        do {
+            $done = (int)$this->resource->getConnection()->fetchOne("SELECT \"{$this->table()}_flush\"(1000)");
+            $count += $done;
+        } while ($done === 1000);
+        return $count;
+    }
+
     public function removeTriggers(): void
     {
         foreach (['_insert', '_update', '_delete', '_link', '_link_update', '_attribute'] as $function) {
@@ -115,7 +141,8 @@ class Filters
         $this->removeTriggers();
         $this->run("DROP FUNCTION IF EXISTS \"{$this->table()}_refresh\"(bigint[])");
         $this->run("DROP FUNCTION IF EXISTS \"{$this->table()}_right\"(bigint[])");
-        $this->run("DROP TABLE IF EXISTS \"{$this->table()}\"");
+        $this->run("DROP FUNCTION IF EXISTS \"{$this->table()}_flush\"(int)");
+        $this->run("DROP TABLE IF EXISTS \"{$this->table()}\", \"{$this->table()}_queue\"");
     }
 
     /**
@@ -133,10 +160,12 @@ class Filters
      */
     public function countDifferent(string $list): int
     {
+        // what waits for the cron job is old on purpose
         return $this->hasTriggers() ? (int)$this->resource->getConnection()->fetchOne(
             "SELECT count(*) FROM \"{$this->table()}_right\"('{{$list}}') r"
             . " FULL JOIN (SELECT * FROM \"{$this->table()}\" WHERE entity_id IN ($list)) d USING (entity_id, store_id)"
             . ' WHERE (d.doc, d.variants) IS DISTINCT FROM (r.doc, r.variants)'
+            . " AND entity_id NOT IN (SELECT entity_id FROM \"{$this->table()}_queue\")"
         ) : 0;
     }
 
@@ -163,15 +192,18 @@ class Filters
         ];
     }
 
-    private function installFunctions(string $table): void
+    private function installFunctions(string $table, bool $isOlder): void
     {
         $source = $this->resource->getTableName(Storage::TABLE);
         $link = $this->resource->getTableName('catalog_product_super_link');
         $chosen = $this->attributes->table();
         // What the rows of these products have to be. A variant that no list shows has none
-        $this->run("DROP FUNCTION IF EXISTS \"{$table}_right\"(bigint[])");
+        // Only a function with other columns has to be dropped: while it is gone, a save would fail
+        if ($isOlder) {
+            $this->run("DROP FUNCTION IF EXISTS \"{$table}_right\"(bigint[])");
+        }
         $this->run(<<<SQL
-            CREATE FUNCTION "{$table}_right"(ids bigint[])
+            CREATE OR REPLACE FUNCTION "{$table}_right"(ids bigint[])
             RETURNS TABLE (entity_id bigint, store_id smallint, doc jsonb, variants bigint[])
             LANGUAGE sql STABLE AS \$body\$
             WITH a AS MATERIALIZED (SELECT attribute_code AS code FROM "$chosen" WHERE is_filter),
@@ -229,22 +261,22 @@ class Filters
                 RETURN changed;
             END \$body\$
             SQL);
-        $withMain = "ARRAY(SELECT id FROM c UNION SELECT l.parent_id FROM \"$link\" l JOIN c ON l.product_id = c.id)";
-        $this->createTrigger($table . '_insert', "WITH c AS (SELECT DISTINCT entity_id AS id FROM n) SELECT $withMain INTO ids;");
-        $this->createTrigger($table . '_delete', "WITH c AS (SELECT DISTINCT entity_id AS id FROM n) SELECT $withMain INTO ids;");
-        // Most saves change no option: a price, for example
-        $this->createTrigger(
-            $table . '_update',
-            'WITH c AS MATERIALIZED (SELECT DISTINCT n.entity_id AS id FROM n JOIN o ON o.entity_id = n.entity_id AND o.store_id = n.store_id'
-            . " WHERE EXISTS (SELECT 1 FROM \"$chosen\" a WHERE a.is_filter AND (n.doc->a.attribute_code) IS DISTINCT FROM (o.doc->a.attribute_code)))"
-            . " SELECT $withMain INTO ids;"
-        );
-        // The variant too: it has a row of its own only without a main product
-        $this->createTrigger($table . '_link', 'ids := ARRAY(SELECT parent_id FROM n UNION SELECT product_id FROM n);');
-        $this->createTrigger(
-            $table . '_link_update',
-            'ids := ARRAY(SELECT parent_id FROM n UNION SELECT product_id FROM n UNION SELECT parent_id FROM o UNION SELECT product_id FROM o);'
-        );
+        // No unique key: a save must not wait for another one, nor lose its ID to a row that the cron job is taking
+        $this->run("CREATE TABLE IF NOT EXISTS \"{$table}_queue\" (entity_id bigint NOT NULL)");
+        $this->run("CREATE INDEX IF NOT EXISTS \"{$table}_queue_id\" ON \"{$table}_queue\" (entity_id)");
+        $this->run(<<<SQL
+            CREATE OR REPLACE FUNCTION "{$table}_flush"(many int) RETURNS bigint LANGUAGE plpgsql AS \$body\$
+            DECLARE ids bigint[];
+            BEGIN
+                WITH d AS (
+                    DELETE FROM "{$table}_queue" WHERE entity_id IN
+                    (SELECT DISTINCT entity_id FROM "{$table}_queue" ORDER BY 1 LIMIT many) RETURNING entity_id
+                )
+                SELECT array_agg(DISTINCT entity_id) INTO ids FROM d;
+                PERFORM "{$table}_refresh"(ids);
+                RETURN COALESCE(cardinality(ids), 0);
+            END \$body\$
+            SQL);
         // The attribute is no longer among the chosen ones then, so the update of the long documents says nothing
         $type = $this->resource->getTableName('eav_entity_type');
         $this->run(
@@ -255,11 +287,41 @@ class Filters
         );
     }
 
-    private function createTrigger(string $function, string $findIds): void
+    /**
+     * What the triggers do with the products that changed: write their rows, or leave them to the cron job
+     */
+    public function installTriggerFunctions(bool $byCron): void
+    {
+        $table = $this->table();
+        $source = $this->resource->getTableName(Storage::TABLE);
+        $link = $this->resource->getTableName('catalog_product_super_link');
+        $chosen = $this->attributes->table();
+        $then = $byCron ? "INSERT INTO \"{$table}_queue\" (entity_id) SELECT unnest(ids);" : "PERFORM \"{$table}_refresh\"(ids);";
+        $withMain = "ARRAY(SELECT id FROM c UNION SELECT l.parent_id FROM \"$link\" l JOIN c ON l.product_id = c.id)";
+        $this->createTrigger($then, $table . '_insert', "WITH c AS (SELECT DISTINCT entity_id AS id FROM n) SELECT $withMain INTO ids;");
+        $this->createTrigger($then, $table . '_delete', "WITH c AS (SELECT DISTINCT entity_id AS id FROM n) SELECT $withMain INTO ids;");
+        // Most saves change no option: a price, for example
+        $this->createTrigger(
+            $then,
+            $table . '_update',
+            'WITH c AS MATERIALIZED (SELECT DISTINCT n.entity_id AS id FROM n JOIN o ON o.entity_id = n.entity_id AND o.store_id = n.store_id'
+            . " WHERE EXISTS (SELECT 1 FROM \"$chosen\" a WHERE a.is_filter AND (n.doc->a.attribute_code) IS DISTINCT FROM (o.doc->a.attribute_code)))"
+            . " SELECT $withMain INTO ids;"
+        );
+        // The variant too: it has a row of its own only without a main product
+        $this->createTrigger($then, $table . '_link', 'ids := ARRAY(SELECT parent_id FROM n UNION SELECT product_id FROM n);');
+        $this->createTrigger(
+            $then,
+            $table . '_link_update',
+            'ids := ARRAY(SELECT parent_id FROM n UNION SELECT product_id FROM n UNION SELECT parent_id FROM o UNION SELECT product_id FROM o);'
+        );
+    }
+
+    private function createTrigger(string $then, string $function, string $findIds): void
     {
         $this->run(
             "CREATE OR REPLACE FUNCTION \"$function\"() RETURNS trigger LANGUAGE plpgsql AS \$body\$ DECLARE ids bigint[]; BEGIN "
-            . $findIds . " PERFORM \"{$this->table()}_refresh\"(ids); RETURN NULL; END \$body\$"
+            . $findIds . " $then RETURN NULL; END \$body\$"
         );
     }
 

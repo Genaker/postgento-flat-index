@@ -160,6 +160,7 @@ what was just saved. An index for each attribute would only help to sort by it, 
 | Switch the index off or on | **Stores > Configuration > Catalog > Catalog > Storefront > Use Flat JSON Index for Products**, or `bin/magento config:set catalog/frontend/product_json 0` |
 | Leave attributes out | **Keep out of the Flat JSON Index**, in the same place. Run `indexer:reindex catalog_product_json` after a change, or wait for cron |
 | Keep the options for filters | **Index the Options for Filters**, in the same place, or `bin/magento config:set catalog/frontend/product_json_filters 1`. Off by default. Run `indexer:reindex catalog_product_json` after switching it on |
+| Large imports | **Update the Options for Filters by Cron**, or `bin/magento config:set catalog/frontend/product_json_filters_by_cron 1`, and 0 afterwards. The save only notes the product, and cron writes the options once a minute |
 | Show the attributes, and compare all documents with the attribute tables | `bin/magento postgento:flat-index:check` |
 | Repair them | `bin/magento indexer:reindex catalog_product_json`: writes only the documents that differ |
 | Remove the module with its table and triggers | `bin/magento module:uninstall --remove-data Genaker_PgFlatIndex` |

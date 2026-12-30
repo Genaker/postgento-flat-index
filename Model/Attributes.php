@@ -108,9 +108,10 @@ class Attributes
     {
         $excluded = array_filter(array_map('trim', explode(',', $excluded ?? (string)$this->config->getValue(self::EXCLUDED))));
         $without = $excluded ? ' AND a.attribute_code NOT IN (' . $this->resource->getConnection()->quote($excluded) . ')' : '';
-        // What the filters of a category count, only when somebody reads it. The status says which variants are on sale
+        // What the filters of a category count, only when somebody reads it. The status says which variants are on sale,
+        // the visibility which of them have a row of their own
         $isFilter = $this->config->isSetFlag(Filters::PATH)
-            ? "a.attribute_code = 'status' OR (c.is_filterable > 0 AND a.backend_type IN ('int', 'varchar', 'text')"
+            ? "a.attribute_code IN ('status', 'visibility') OR (c.is_filterable > 0 AND a.backend_type IN ('int', 'varchar', 'text')"
                 . " AND a.frontend_input IN ('select', 'multiselect', 'boolean'))"
             : 'false';
         return "SELECT a.attribute_id, a.attribute_code, COALESCE($isFilter, false) AS is_filter"

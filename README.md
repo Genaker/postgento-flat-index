@@ -183,7 +183,8 @@ stay in the database.
 - **Table** `catalog_product_json_attribute`: the attributes that are in the documents. The triggers and the lists follow it.
 - **Table** `catalog_product_json_filter`, only with the setting **Index the Options for Filters**: one short row for a product
   with the options that layered navigation counts, `{"color": [49, 50], "size": [166, 167]}`. A configurable product has those
-  of its enabled variants too. Seven more triggers keep it current. Magento does not read it; it is for a storefront that
+  of its enabled variants too, and their IDs in the column `variants`. A variant that no list shows has no row. Seven more
+  triggers keep it current. Magento does not read it; it is for a storefront that
   counts filters in the database, such as [Laragento](https://github.com/Genaker/laragento). See
   [the options for filters](docs/JSON-INDEX.md#the-options-for-filters).
 - **Triggers** on the five attribute tables write the document in the transaction that saves the product. They run once

@@ -61,6 +61,31 @@ class FiltersTest extends ProductsTestCase
         $this->assertSame(0, $this->storage->countDifferent());
     }
 
+    public function testHiddenVariantHasNoRowAndMainProductKnowsItsVariants(): void
+    {
+        [$main, $first, $second] = $this->ids;
+        $this->assertSame([$first, $second], $this->variants($main));
+        $this->assertSame([], $this->variants($first));
+        $this->show($first, 1);
+        $this->assertNull($this->options($first), 'No list shows it');
+        $this->assertSame([11, 12], $this->options($main));
+        $this->color($first, 13);
+        $this->assertSame([12, 13], $this->options($main));
+        $this->enable($first, 2);
+        $this->assertSame([$second], $this->variants($main));
+        $this->enable($first, 1);
+        $this->assertSame([$first, $second], $this->variants($main));
+        $this->connection->delete('catalog_product_super_link', ['product_id = ?' => $first]);
+        $this->assertSame([13], $this->options($first), 'It is a product of its own again');
+        $this->assertSame([$second], $this->variants($main));
+        $this->connection->insert('catalog_product_super_link', ['product_id' => $first, 'parent_id' => $main]);
+        $this->assertNull($this->options($first));
+        $this->assertSame([$second, $first], $this->variants($main), 'In the order of the links');
+        $this->show($first, 4);
+        $this->assertSame([13], $this->options($first));
+        $this->assertSame(0, $this->storage->countDifferent());
+    }
+
     public function testStoreViewHasAWholeDocument(): void
     {
         [$main, $first, $second] = $this->ids;
@@ -113,6 +138,21 @@ class FiltersTest extends ProductsTestCase
             "SELECT doc FROM {$this->filters->table()} WHERE entity_id = $id AND store_id = $store"
         );
         return $document ? json_decode($document, true)['color'] ?? [] : null;
+    }
+
+    /**
+     * @return int[]
+     */
+    private function variants(int $id, int $store = 0): array
+    {
+        return array_map('intval', json_decode($this->connection->fetchOne(
+            "SELECT array_to_json(variants) FROM {$this->filters->table()} WHERE entity_id = $id AND store_id = $store"
+        ), true));
+    }
+
+    private function show(int $id, int $visibility): void
+    {
+        $this->save((int)$this->get(EavConfig::class)->getAttribute('catalog_product', 'visibility')->getId(), $id, $visibility, 0);
     }
 
     private function color(int $id, ?int $option, int $store = 0): void

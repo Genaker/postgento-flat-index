@@ -105,14 +105,19 @@ table, `catalog_product_json_filter`. The row of a main product has its own opti
 - **Which attributes:** drop-downs, multiple selects and yes/no attributes that are used in layered navigation and are in the
   long documents.
 - **Which variants:** the enabled ones. The status itself is not in the row, but a change of it updates the row.
+- **Column `variants`:** the IDs of these enabled variants, in the order of their links, such as `{53,54,55}`. A list of
+  products knows the variants of its cards from it, without a query to the links.
+- **Which products have a row:** those that a list can show. A variant that is "Not Visible Individually" has none: its
+  options are in the row of its main product. So the table has about as many rows as the catalog shows products (211 instead
+  of 2,058 with the sample data), and a save of a variant writes one row. A reader that finds no row reads the long document.
 - **Store views:** the row of store 0 is for all of them. When the product or a variant has an option or a status of its own
   in a store view, that store view has a whole row.
 - **What is not in it:** stock and websites. A reader has to leave out products and variants by those itself.
 - **When it is written:** in the transaction that saves the value or the link of a variant. A changed price or name does not
   touch it. Two processes that save variants of one product wait for each other for that moment.
 
-With Magento's sample data (2,046 products) saving the color of one variant takes 2.7 ms instead of 0.5 ms, the status of 500
-variants 174 ms instead of 102 ms, and prices take as long as before.
+With Magento's sample data (2,046 products) saving the color of one variant takes 3.1 ms instead of 0.5 ms, the status of 500
+variants 140 ms instead of 97 ms, and the price of one variant takes as long as before.
 
 ## Look and check
 

@@ -41,8 +41,11 @@ class Storage
 
     private const BATCH = 5000;
 
-    public function __construct(private readonly ResourceConnection $resource, private readonly Attributes $attributes)
-    {
+    public function __construct(
+        private readonly ResourceConnection $resource,
+        private readonly Attributes $attributes,
+        private readonly Filters $filters
+    ) {
     }
 
     public function isSupported(): bool
@@ -99,7 +102,8 @@ class Storage
         // began to write with the old choice of attributes
         $isOtherChoice = $this->attributes->choose();
         $this->installTriggers($table);
-        return !$wasFollowing || $isOtherChoice;
+        $needsFilters = $this->filters->install();
+        return !$wasFollowing || $isOtherChoice || $needsFilters;
     }
 
     /**
@@ -157,6 +161,7 @@ class Storage
 
     public function removeTriggers(): void
     {
+        $this->filters->removeTriggers();
         foreach (['write', 'delete', 'product', 'attribute'] as $function) {
             $this->run("DROP FUNCTION IF EXISTS \"{$this->table()}_$function\"() CASCADE");
         }
@@ -249,6 +254,7 @@ class Storage
     public function uninstall(): void
     {
         $this->removeTriggers();
+        $this->filters->uninstall();
         $this->run("DROP TABLE IF EXISTS \"{$this->table()}\", \"{$this->attributes->table()}\"");
     }
 
@@ -280,6 +286,9 @@ class Storage
         }
         if ($ids === null) {
             $this->run(sprintf('ANALYZE "%s"', $this->table()));
+            if ($this->filters->hasTriggers()) {
+                $this->run(sprintf('ANALYZE "%s"', $this->filters->table()));
+            }
         }
         return $fixed;
     }
@@ -302,7 +311,7 @@ class Storage
             "INSERT INTO \"$table\" AS d (entity_id, store_id, doc) SELECT entity_id, store_id, doc FROM ($right) r"
             . ' ORDER BY 1, 2 ON CONFLICT (entity_id, store_id) DO UPDATE SET doc = EXCLUDED.doc WHERE d.doc <> EXCLUDED.doc'
         );
-        return $deleted + $written;
+        return $deleted + $written + $this->filters->rebuild($list);
     }
 
     /**
@@ -317,7 +326,7 @@ class Storage
                 'SELECT COUNT(*) FROM (' . $this->documentsSql($list) . ') r'
                 . " FULL JOIN (SELECT * FROM \"{$this->table()}\" WHERE entity_id IN ($list)) d USING (entity_id, store_id)"
                 . ' WHERE d.doc IS DISTINCT FROM r.doc'
-            );
+            ) + $this->filters->countDifferent($list);
         }
         return $count;
     }

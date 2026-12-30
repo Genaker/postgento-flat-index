@@ -159,6 +159,8 @@ what was just saved. An index for each attribute would only help to sort by it, 
 |---|---|
 | Switch the index off or on | **Stores > Configuration > Catalog > Catalog > Storefront > Use Flat JSON Index for Products**, or `bin/magento config:set catalog/frontend/product_json 0` |
 | Leave attributes out | **Keep out of the Flat JSON Index**, in the same place. Run `indexer:reindex catalog_product_json` after a change, or wait for cron |
+| Keep the options for filters | **Index the Options for Filters**, in the same place, or `bin/magento config:set catalog/frontend/product_json_filters 1`. Off by default. Run `indexer:reindex catalog_product_json` after switching it on |
+| Large imports | **Update the Options for Filters by Cron**, or `bin/magento config:set catalog/frontend/product_json_filters_by_cron 1`, and 0 afterwards. The save only notes the product, and cron writes the options once a minute |
 | Show the attributes, and compare all documents with the attribute tables | `bin/magento postgento:flat-index:check` |
 | Repair them | `bin/magento indexer:reindex catalog_product_json`: writes only the documents that differ |
 | Remove the module with its table and triggers | `bin/magento module:uninstall --remove-data Genaker_PgFlatIndex` |
@@ -180,6 +182,12 @@ stay in the database.
 - **Table** `catalog_product_json`: one row for a product and one more for each store view in which it has values of its
   own. `name`, `price`, `status` and `visibility` are columns too, computed by the database from the document.
 - **Table** `catalog_product_json_attribute`: the attributes that are in the documents. The triggers and the lists follow it.
+- **Table** `catalog_product_json_filter`, only with the setting **Index the Options for Filters**: one short row for a product
+  with the options that layered navigation counts, `{"color": [49, 50], "size": [166, 167]}`. A configurable product has those
+  of its enabled variants too, and their IDs in the column `variants`. A variant that no list shows has no row. Seven more
+  triggers keep it current. Magento does not read it; it is for a storefront that
+  counts filters in the database, such as [Laragento](https://github.com/Genaker/laragento). See
+  [the options for filters](docs/JSON-INDEX.md#the-options-for-filters).
 - **Triggers** on the five attribute tables write the document in the transaction that saves the product. They run once
   for a statement, not for each row, so a mass action writes a document once. There is no changelog, and nothing waits for
   cron after a product is saved.

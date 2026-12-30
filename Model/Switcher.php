@@ -14,6 +14,7 @@ class Switcher
         private readonly Storage $storage,
         private readonly State $state,
         private readonly Attributes $attributes,
+        private readonly Filters $filters,
         private readonly IndexerRegistry $indexers
     ) {
     }
@@ -29,6 +30,36 @@ class Switcher
             $this->indexers->get(State::INDEXER)->invalidate();
         }
         $this->state->forget();
+    }
+
+    /**
+     * The short documents for filters. The reindex makes them; switched off, they are gone at once
+     */
+    public function filters(bool $isEnabled): void
+    {
+        if (!$this->storage->isSupported() || !$this->storage->hasTriggers()) {
+            return;
+        }
+        if (!$isEnabled) {
+            $this->filters->uninstall();
+        } elseif (!$this->filters->hasTriggers()) {
+            $this->indexers->get(State::INDEXER)->invalidate();
+            $this->state->forget();
+        }
+    }
+
+    /**
+     * Who writes the rows for filters from now on. Without the cron job what waits is written at once
+     */
+    public function filtersByCron(bool $byCron): void
+    {
+        if (!$this->storage->isSupported() || !$this->filters->hasTriggers()) {
+            return;
+        }
+        $this->filters->installTriggerFunctions($byCron);
+        if (!$byCron) {
+            $this->filters->flush();
+        }
     }
 
     /**

@@ -55,10 +55,10 @@ class FiltersTest extends ProductsTestCase
         $this->assertSame([11], $this->options($first));
         $this->shade($first, 13);
         $this->assertSame([12, 13], $this->options($main));
-        $this->status($second, 2);
+        $this->enable($second, 2);
         $this->assertSame([13], $this->options($main));
         $this->assertSame([12], $this->options($second), 'Its own option stays');
-        $this->status($second, 1);
+        $this->enable($second, 1);
         $this->connection->delete('catalog_product_super_link', ['product_id = ?' => $first]);
         $this->assertSame([12], $this->options($main));
         $this->connection->delete('catalog_product_entity', ['entity_id = ?' => $second]);
@@ -70,7 +70,7 @@ class FiltersTest extends ProductsTestCase
     {
         [$main, $first, $second] = $this->ids;
         $this->assertNull($this->options($main, 1));
-        $this->status($first, 2, 1);
+        $this->enable($first, 2, 1);
         $this->assertSame([12], $this->options($main, 1));
         $this->assertSame([11, 12], $this->options($main));
         $this->shade($second, null, 1);
@@ -125,7 +125,7 @@ class FiltersTest extends ProductsTestCase
         $this->save($this->attribute, $id, $option, $store);
     }
 
-    private function status(int $id, int $status, int $store = 0): void
+    private function enable(int $id, int $status, int $store = 0): void
     {
         $this->save((int)$this->get(EavConfig::class)->getAttribute('catalog_product', 'status')->getId(), $id, $status, $store);
     }

@@ -90,6 +90,30 @@ Until the index is built again, lists read the attribute tables, so they are slo
 | The list of exceptions is changed | Reindex, or wait for cron |
 | An attribute is added by code with `EavSetup` | `setup:upgrade` and reindex |
 
+## The options for filters
+
+A category page counts how many products each color and size would give. In Magento the color is a value of a variant and the
+page shows the main product, so a category with 1,500 configurable products needs the values of about 20,000 variants.
+
+With **Index the Options for Filters** (`catalog/frontend/product_json_filters`, off by default) the module keeps one more
+table, `catalog_product_json_filter`. The row of a main product has its own options and those of its variants:
+
+```json
+{"color": [49, 50], "size": [166, 167, 168]}
+```
+
+- **Which attributes:** drop-downs, multiple selects and yes/no attributes that are used in layered navigation and are in the
+  long documents.
+- **Which variants:** the enabled ones. The status itself is not in the row, but a change of it updates the row.
+- **Store views:** the row of store 0 is for all of them. When the product or a variant has an option or a status of its own
+  in a store view, that store view has a whole row.
+- **What is not in it:** stock and websites. A reader has to leave out products and variants by those itself.
+- **When it is written:** in the transaction that saves the value or the link of a variant. A changed price or name does not
+  touch it. Two processes that save variants of one product wait for each other for that moment.
+
+With Magento's sample data (2,046 products) saving the color of one variant takes 2.7 ms instead of 0.5 ms, the status of 500
+variants 174 ms instead of 102 ms, and prices take as long as before.
+
 ## Look and check
 
 ```bash

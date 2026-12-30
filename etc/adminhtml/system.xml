@@ -17,6 +17,13 @@
                     <can_be_empty>1</can_be_empty>
                     <depends><field id="product_json">1</field></depends>
                 </field>
+                <field id="product_json_filters" translate="label comment" type="select" sortOrder="103" showInDefault="1">
+                    <label>Index the Options for Filters</label>
+                    <comment>One short document per product with the options of the attributes in layered navigation, for a configurable product those of its variants too. Magento does not read it. It is for a storefront that counts filters in the database, such as Laragento. A change waits for a reindex of "Product Flat JSON".</comment>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                    <backend_model>Genaker\PgFlatIndex\Model\Config\FiltersEnabled</backend_model>
+                    <depends><field id="product_json">1</field></depends>
+                </field>
             </group>
         </section>
     </system>

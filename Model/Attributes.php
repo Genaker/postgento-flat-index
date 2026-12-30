@@ -49,10 +49,15 @@ class Attributes
             "CREATE TABLE IF NOT EXISTS \"{$this->table()}\" (attribute_id bigint PRIMARY KEY REFERENCES \""
             . $this->resource->getTableName('eav_attribute') . '" (attribute_id) ON DELETE CASCADE, attribute_code text NOT NULL)'
         );
+        $this->run("ALTER TABLE \"{$this->table()}\" ADD COLUMN IF NOT EXISTS is_filter boolean NOT NULL DEFAULT false");
         $removed = $this->run(
             "DELETE FROM \"{$this->table()}\" WHERE attribute_id NOT IN (SELECT attribute_id FROM ({$this->chosenSql()}) s)"
         );
-        return $this->add() + $removed > 0;
+        $changed = $this->run(
+            "UPDATE \"{$this->table()}\" a SET is_filter = s.is_filter FROM ({$this->chosenSql()}) s"
+            . ' WHERE s.attribute_id = a.attribute_id AND s.is_filter <> a.is_filter'
+        );
+        return $this->add() + $removed + $changed > 0;
     }
 
     /**
@@ -67,8 +72,8 @@ class Attributes
             return false;
         }
         return (bool)$this->resource->getConnection()->fetchOne(
-            "SELECT 1 WHERE EXISTS ({$this->chosenSql($id)})"
-            . " <> EXISTS (SELECT 1 FROM \"{$this->table()}\" WHERE attribute_id = $id)"
+            "SELECT 1 WHERE (SELECT is_filter FROM ({$this->chosenSql($id)}) s)"
+            . " IS DISTINCT FROM (SELECT is_filter FROM \"{$this->table()}\" WHERE attribute_id = $id)"
         );
     }
 
@@ -95,7 +100,7 @@ class Attributes
     private function add(?int $id = null): int
     {
         return $this->run(
-            "INSERT INTO \"{$this->table()}\" (attribute_id, attribute_code) {$this->chosenSql($id)} ON CONFLICT DO NOTHING"
+            "INSERT INTO \"{$this->table()}\" (attribute_id, attribute_code, is_filter) {$this->chosenSql($id)} ON CONFLICT DO NOTHING"
         );
     }
 
@@ -103,7 +108,13 @@ class Attributes
     {
         $excluded = array_filter(array_map('trim', explode(',', $excluded ?? (string)$this->config->getValue(self::EXCLUDED))));
         $without = $excluded ? ' AND a.attribute_code NOT IN (' . $this->resource->getConnection()->quote($excluded) . ')' : '';
-        return 'SELECT a.attribute_id, a.attribute_code FROM "' . $this->resource->getTableName('eav_attribute') . '" a'
+        // What the filters of a category count, only when somebody reads it. The status says which variants are on sale
+        $isFilter = $this->config->isSetFlag(Filters::PATH)
+            ? "a.attribute_code = 'status' OR (c.is_filterable > 0 AND a.backend_type IN ('int', 'varchar', 'text')"
+                . " AND a.frontend_input IN ('select', 'multiselect', 'boolean'))"
+            : 'false';
+        return "SELECT a.attribute_id, a.attribute_code, COALESCE($isFilter, false) AS is_filter"
+            . ' FROM "' . $this->resource->getTableName('eav_attribute') . '" a'
             . ' JOIN "' . $this->resource->getTableName('catalog_eav_attribute') . '" c ON c.attribute_id = a.attribute_id'
             . ' JOIN "' . $this->resource->getTableName('eav_entity_type') . '" t ON t.entity_type_id = a.entity_type_id'
             . " WHERE t.entity_type_code = '" . Product::ENTITY . "'"

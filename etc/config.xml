@@ -5,6 +5,7 @@
             <frontend>
                 <product_json>1</product_json>
                 <product_json_exclude>description</product_json_exclude>
+                <product_json_filters>0</product_json_filters>
             </frontend>
         </catalog>
     </default>

@@ -1,0 +1,239 @@
+<?php
+declare(strict_types=1);
+
+namespace Genaker\PgFlatIndex\Model;
+
+use Magento\Catalog\Model\Product;
+use Magento\Framework\App\Config\ScopeConfigInterface;
+use Magento\Framework\App\ResourceConnection;
+
+/**
+ * What the filters of a category count, as one short document of a product: {"color": [49, 50], "size": [166, 167]}
+ *
+ * The options are those of the attributes in layered navigation. A configurable product has the options of its enabled
+ * variants too, so a category with 1,500 of them is counted from 1,500 rows and not from 20,000. The document of store 0
+ * is for all store views, and a store view has a whole document of its own when the product or a variant has values there.
+ *
+ * Magento itself does not read these documents, they are for a storefront that counts filters in the database. So they are
+ * off until the setting is on. Neither stock nor websites are in them: a reader has to look at those itself.
+ *
+ * Triggers follow the long documents (see Storage) and the links of variants. The row of store 0 is locked before the options
+ * are read, so two processes that save two variants of one product wait for each other, and no option is lost.
+ */
+class Filters
+{
+    public const TABLE = 'catalog_product_json_filter';
+    public const PATH = 'catalog/frontend/product_json_filters';
+
+    public function __construct(
+        private readonly ResourceConnection $resource,
+        private readonly ScopeConfigInterface $config,
+        private readonly Attributes $attributes
+    ) {
+    }
+
+    public function isEnabled(): bool
+    {
+        return $this->config->isSetFlag(self::PATH);
+    }
+
+    public function table(): string
+    {
+        return $this->resource->getTableName(self::TABLE);
+    }
+
+    /**
+     * Makes or removes the table and its triggers, as the setting says. Safe to repeat.
+     *
+     * @return bool Whether the documents have to be built
+     */
+    public function install(): bool
+    {
+        if (!$this->isEnabled()) {
+            $this->uninstall();
+            return false;
+        }
+        $wasFollowing = $this->hasTriggers();
+        $table = $this->table();
+        $this->run(
+            "CREATE TABLE IF NOT EXISTS \"$table\" ("
+            . 'entity_id bigint NOT NULL REFERENCES "' . $this->resource->getTableName('catalog_product_entity') . '" (entity_id) ON DELETE CASCADE,'
+            . ' store_id smallint NOT NULL REFERENCES "' . $this->resource->getTableName('store') . '" (store_id) ON DELETE CASCADE,'
+            . " doc jsonb NOT NULL DEFAULT '{}', PRIMARY KEY (entity_id, store_id)) WITH (fillfactor = 90)"
+        );
+        $this->installFunctions($table);
+        foreach ($this->triggers() as $name => [$on, $event, $function, $rows]) {
+            $this->run(
+                "CREATE OR REPLACE TRIGGER \"$name\" AFTER $event ON \"$on\" REFERENCING $rows"
+                . " FOR EACH STATEMENT EXECUTE FUNCTION \"$function\"()"
+            );
+        }
+        return !$wasFollowing;
+    }
+
+    /**
+     * All of them have to be there, or the documents get old
+     */
+    public function hasTriggers(): bool
+    {
+        $names = [];
+        foreach ($this->triggers() as $name => [$on]) {
+            $names[] = "(to_regclass('\"$on\"'), '$name')";
+        }
+        return (int)$this->resource->getConnection()->fetchOne(
+            "SELECT count(*) FROM pg_trigger WHERE tgenabled <> 'D' AND (tgrelid, tgname) IN (" . implode(', ', $names) . ')'
+        ) === count($names);
+    }
+
+    public function removeTriggers(): void
+    {
+        foreach (['_insert', '_update', '_delete', '_link', '_link_update', '_attribute'] as $function) {
+            $this->run("DROP FUNCTION IF EXISTS \"{$this->table()}$function\"() CASCADE");
+        }
+    }
+
+    public function uninstall(): void
+    {
+        $this->removeTriggers();
+        $this->run("DROP FUNCTION IF EXISTS \"{$this->table()}_refresh\"(bigint[])");
+        $this->run("DROP FUNCTION IF EXISTS \"{$this->table()}_right\"(bigint[])");
+        $this->run("DROP TABLE IF EXISTS \"{$this->table()}\"");
+    }
+
+    /**
+     * @param string $list IDs of products with commas
+     * @return int Number of documents that were not as they should be
+     */
+    public function rebuild(string $list): int
+    {
+        return $this->hasTriggers()
+            ? (int)$this->resource->getConnection()->fetchOne("SELECT \"{$this->table()}_refresh\"('{{$list}}')") : 0;
+    }
+
+    /**
+     * @param string $list IDs of products with commas
+     */
+    public function countDifferent(string $list): int
+    {
+        return $this->hasTriggers() ? (int)$this->resource->getConnection()->fetchOne(
+            "SELECT count(*) FROM \"{$this->table()}_right\"('{{$list}}') r"
+            . " FULL JOIN (SELECT * FROM \"{$this->table()}\" WHERE entity_id IN ($list)) d USING (entity_id, store_id)"
+            . ' WHERE d.doc IS DISTINCT FROM r.doc'
+        ) : 0;
+    }
+
+    /**
+     * Magento takes the name of a trigger for unique in the whole database
+     *
+     * @return array<string, array{string, string, string, string}> Table, event, function and rows of each trigger, by its name
+     */
+    private function triggers(): array
+    {
+        $table = $this->table();
+        $source = $this->resource->getTableName(Storage::TABLE);
+        $link = $this->resource->getTableName('catalog_product_super_link');
+        return [
+            'pgflatindex_filter_insert' => [$source, 'insert', $table . '_insert', 'NEW TABLE AS n'],
+            'pgflatindex_filter_update' => [$source, 'update', $table . '_update', 'OLD TABLE AS o NEW TABLE AS n'],
+            'pgflatindex_filter_delete' => [$source, 'delete', $table . '_delete', 'OLD TABLE AS n'],
+            'pgflatindex_link_insert' => [$link, 'insert', $table . '_link', 'NEW TABLE AS n'],
+            'pgflatindex_link_update' => [$link, 'update', $table . '_link_update', 'OLD TABLE AS o NEW TABLE AS n'],
+            'pgflatindex_link_delete' => [$link, 'delete', $table . '_link', 'OLD TABLE AS n'],
+            'pgflatindex_filter_attribute' => [
+                $this->resource->getTableName('eav_attribute'), 'delete', $table . '_attribute', 'OLD TABLE AS o'
+            ],
+        ];
+    }
+
+    private function installFunctions(string $table): void
+    {
+        $source = $this->resource->getTableName(Storage::TABLE);
+        $link = $this->resource->getTableName('catalog_product_super_link');
+        $chosen = $this->attributes->table();
+        // What the documents of these products have to be
+        $this->run(<<<SQL
+            CREATE OR REPLACE FUNCTION "{$table}_right"(ids bigint[]) RETURNS TABLE (entity_id bigint, store_id smallint, doc jsonb)
+            LANGUAGE sql STABLE AS \$body\$
+            WITH a AS MATERIALIZED (SELECT attribute_code AS code FROM "$chosen" WHERE is_filter),
+            m AS MATERIALIZED (
+                SELECT DISTINCT i AS main, i AS id, true AS is_own FROM unnest(ids) i
+                UNION ALL SELECT l.parent_id, l.product_id, false FROM "$link" l WHERE l.parent_id = ANY(ids)
+            ), s AS MATERIALIZED (
+                SELECT m.main, d.store_id FROM m JOIN "$source" d ON d.entity_id = m.id AND d.store_id = 0 WHERE m.is_own
+                UNION SELECT m.main, d.store_id FROM m JOIN "$source" d ON d.entity_id = m.id AND d.store_id <> 0
+                WHERE EXISTS (SELECT 1 FROM a WHERE jsonb_exists(d.doc, a.code))
+            ), e AS MATERIALIZED (
+                SELECT s.main, s.store_id, m.is_own, CASE WHEN o.doc IS NULL THEN d.doc ELSE d.doc || o.doc END AS doc
+                FROM s JOIN m ON m.main = s.main JOIN "$source" d ON d.entity_id = m.id AND d.store_id = 0
+                LEFT JOIN "$source" o ON o.entity_id = m.id AND o.store_id = s.store_id AND s.store_id <> 0
+            ), v AS (
+                SELECT DISTINCT e.main, e.store_id, a.code, btrim(x)::bigint AS option
+                FROM e CROSS JOIN a CROSS JOIN LATERAL unnest(string_to_array(e.doc->>a.code, ',')) x
+                WHERE a.code <> 'status' AND (e.is_own OR e.doc->>'status' = '1') AND btrim(x) ~ '^[0-9]{1,18}\$'
+            ), c AS (SELECT main, store_id, code, jsonb_agg(option ORDER BY option) AS options FROM v GROUP BY 1, 2, 3),
+            r AS (SELECT main, store_id, jsonb_object_agg(code, options) AS doc FROM c GROUP BY 1, 2)
+            SELECT s.main, s.store_id, COALESCE(r.doc, '{}') FROM s LEFT JOIN r USING (main, store_id)
+            \$body\$
+            SQL);
+        // Each statement sees what was saved before the lock was given
+        $this->run(<<<SQL
+            CREATE OR REPLACE FUNCTION "{$table}_refresh"(ids bigint[]) RETURNS bigint LANGUAGE plpgsql AS \$body\$
+            DECLARE changed bigint;
+            BEGIN
+                IF ids IS NULL OR cardinality(ids) = 0 THEN RETURN 0; END IF;
+                INSERT INTO "$table" (entity_id, store_id)
+                SELECT d.entity_id, 0 FROM "$source" d WHERE d.entity_id = ANY(ids) AND d.store_id = 0
+                AND NOT EXISTS (SELECT 1 FROM "$table" f WHERE f.entity_id = d.entity_id AND f.store_id = 0) ORDER BY 1 ON CONFLICT DO NOTHING;
+                PERFORM 1 FROM "$table" f WHERE f.entity_id = ANY(ids) AND f.store_id = 0 ORDER BY f.entity_id FOR UPDATE;
+                WITH r AS MATERIALIZED (SELECT * FROM "{$table}_right"(ids)),
+                w AS (
+                    INSERT INTO "$table" AS f (entity_id, store_id, doc)
+                    SELECT r.entity_id, r.store_id, r.doc FROM r LEFT JOIN "$table" d ON d.entity_id = r.entity_id AND d.store_id = r.store_id
+                    WHERE d.doc IS DISTINCT FROM r.doc ORDER BY 1, 2
+                    ON CONFLICT (entity_id, store_id) DO UPDATE SET doc = EXCLUDED.doc RETURNING 1
+                ), x AS (
+                    DELETE FROM "$table" f WHERE f.entity_id = ANY(ids) AND f.store_id <> 0
+                    AND NOT EXISTS (SELECT 1 FROM r WHERE r.entity_id = f.entity_id AND r.store_id = f.store_id) RETURNING 1
+                )
+                SELECT (SELECT count(*) FROM w) + (SELECT count(*) FROM x) INTO changed;
+                RETURN changed;
+            END \$body\$
+            SQL);
+        $withMain = "ARRAY(SELECT id FROM c UNION SELECT l.parent_id FROM \"$link\" l JOIN c ON l.product_id = c.id)";
+        $this->createTrigger($table . '_insert', "WITH c AS (SELECT DISTINCT entity_id AS id FROM n) SELECT $withMain INTO ids;");
+        $this->createTrigger($table . '_delete', "WITH c AS (SELECT DISTINCT entity_id AS id FROM n) SELECT $withMain INTO ids;");
+        // Most saves change no option: a price, for example
+        $this->createTrigger(
+            $table . '_update',
+            'WITH c AS MATERIALIZED (SELECT DISTINCT n.entity_id AS id FROM n JOIN o ON o.entity_id = n.entity_id AND o.store_id = n.store_id'
+            . " WHERE EXISTS (SELECT 1 FROM \"$chosen\" a WHERE a.is_filter AND (n.doc->a.attribute_code) IS DISTINCT FROM (o.doc->a.attribute_code)))"
+            . " SELECT $withMain INTO ids;"
+        );
+        $this->createTrigger($table . '_link', 'ids := ARRAY(SELECT DISTINCT parent_id FROM n);');
+        $this->createTrigger($table . '_link_update', 'ids := ARRAY(SELECT parent_id FROM n UNION SELECT parent_id FROM o);');
+        // The attribute is no longer among the chosen ones then, so the update of the long documents says nothing
+        $type = $this->resource->getTableName('eav_entity_type');
+        $this->run(
+            "CREATE OR REPLACE FUNCTION \"{$table}_attribute\"() RETURNS trigger LANGUAGE plpgsql AS \$body\$ BEGIN"
+            . " UPDATE \"$table\" f SET doc = f.doc - o.codes FROM (SELECT array_agg(attribute_code::text) AS codes FROM o"
+            . " JOIN \"$type\" t USING (entity_type_id) WHERE t.entity_type_code = '" . Product::ENTITY . "') o"
+            . ' WHERE jsonb_exists_any(f.doc, o.codes); RETURN NULL; END $body$'
+        );
+    }
+
+    private function createTrigger(string $function, string $findIds): void
+    {
+        $this->run(
+            "CREATE OR REPLACE FUNCTION \"$function\"() RETURNS trigger LANGUAGE plpgsql AS \$body\$ DECLARE ids bigint[]; BEGIN "
+            . $findIds . " PERFORM \"{$this->table()}_refresh\"(ids); RETURN NULL; END \$body\$"
+        );
+    }
+
+    /**
+     * @return int Number of rows
+     */
+    private function run(string $sql): int
+    {
+        return $this->resource->getConnection()->query($sql)->rowCount();
+    }
+}

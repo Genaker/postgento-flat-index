@@ -5,8 +5,6 @@ namespace Genaker\PgFlatIndex\Test\Integration;
 
 use Genaker\PgFlatIndex\Model\Filters;
 use Magento\Eav\Model\Config as EavConfig;
-use Magento\Eav\Setup\EavSetup;
-use Magento\TestFramework\Helper\Bootstrap;
 
 /**
  * The first product is made the main one, the other two are its variants
@@ -22,20 +20,17 @@ class FiltersTest extends ProductsTestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $setup = Bootstrap::getObjectManager()->create(EavSetup::class);
-        $setup->addAttribute('catalog_product', 'json_shade', [
-            'type' => 'int', 'label' => 'Shade', 'input' => 'select', 'required' => false, 'filterable' => 1, 'global' => 0,
-        ]);
-        $this->get(EavConfig::class)->clear();
-        $this->attribute = (int)$setup->getAttributeId('catalog_product', 'json_shade');
+        // An attribute that every shop has: a new one would stay in the cache of Magento after the rollback
+        $this->attribute = (int)$this->get(EavConfig::class)->getAttribute('catalog_product', 'color')->getId();
+        $this->connection->update('catalog_eav_attribute', ['is_filterable' => 1], ['attribute_id = ?' => $this->attribute]);
         $this->config()->setValue(Filters::PATH, '1');
         $this->filters = (new \ReflectionProperty($this->storage, 'filters'))->getValue($this->storage);
         (new \ReflectionProperty(Filters::class, 'config'))->getValue($this->filters)->setValue(Filters::PATH, '1');
         $this->assertTrue($this->storage->install(), 'The documents have to be built');
         $this->storage->rebuild();
         [$main, $first, $second] = $this->ids;
-        $this->shade($first, 11);
-        $this->shade($second, 12);
+        $this->color($first, 11);
+        $this->color($second, 12);
         foreach ([$first, $second] as $variant) {
             $this->connection->insert('catalog_product_super_link', ['product_id' => $variant, 'parent_id' => $main]);
         }
@@ -53,7 +48,7 @@ class FiltersTest extends ProductsTestCase
         [$main, $first, $second] = $this->ids;
         $this->assertSame([11, 12], $this->options($main));
         $this->assertSame([11], $this->options($first));
-        $this->shade($first, 13);
+        $this->color($first, 13);
         $this->assertSame([12, 13], $this->options($main));
         $this->enable($second, 2);
         $this->assertSame([13], $this->options($main));
@@ -73,7 +68,7 @@ class FiltersTest extends ProductsTestCase
         $this->enable($first, 2, 1);
         $this->assertSame([12], $this->options($main, 1));
         $this->assertSame([11, 12], $this->options($main));
-        $this->shade($second, null, 1);
+        $this->color($second, null, 1);
         $this->assertSame([], $this->options($main, 1), 'An empty value of the store hides the default one');
         $this->connection->delete('catalog_product_entity_int', ['store_id = ?' => 1, 'entity_id IN (?)' => $this->ids]);
         $this->assertNull($this->options($main, 1));
@@ -83,7 +78,7 @@ class FiltersTest extends ProductsTestCase
     public function testRebuildRepairsAndDeletedAttributeIsGone(): void
     {
         [$main] = $this->ids;
-        $this->connection->query("UPDATE {$this->filters->table()} SET doc = '{\"json_shade\": [99]}' WHERE entity_id = $main");
+        $this->connection->query("UPDATE {$this->filters->table()} SET doc = '{\"color\": [99]}' WHERE entity_id = $main");
         $this->assertSame(1, $this->storage->countDifferent());
         $this->storage->rebuild([$main]);
         $this->assertSame([11, 12], $this->options($main));
@@ -105,8 +100,8 @@ class FiltersTest extends ProductsTestCase
             "SELECT (SELECT COUNT(*) FROM pg_proc WHERE proname LIKE 'catalog\\_product\\_json\\_filter%')"
             . " + (SELECT COUNT(*) FROM pg_tables WHERE tablename = 'catalog_product_json_filter')"
         ));
-        $this->shade($this->ids[1], 14);
-        $this->assertSame('14', $this->document($this->ids[1])['json_shade']);
+        $this->color($this->ids[1], 14);
+        $this->assertSame('14', $this->document($this->ids[1])['color']);
     }
 
     /**
@@ -117,10 +112,10 @@ class FiltersTest extends ProductsTestCase
         $document = $this->connection->fetchOne(
             "SELECT doc FROM {$this->filters->table()} WHERE entity_id = $id AND store_id = $store"
         );
-        return $document ? json_decode($document, true)['json_shade'] ?? [] : null;
+        return $document ? json_decode($document, true)['color'] ?? [] : null;
     }
 
-    private function shade(int $id, ?int $option, int $store = 0): void
+    private function color(int $id, ?int $option, int $store = 0): void
     {
         $this->save($this->attribute, $id, $option, $store);
     }
